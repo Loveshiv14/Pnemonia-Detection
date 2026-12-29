@@ -1,12 +1,12 @@
-<p align="center">
-  <img src="assets/cxr8-pipeline.svg" alt="CXR8 Pneumonia Detection Pipeline" width="100%" />
+﻿<p align="center">
+  <img src="assets/cxr8-pipeline.svg?v=2" alt="CXR8 Pneumonia Detection Pipeline" width="100%" />
 </p>
 
-> **Research & clinician-support notice:** CXR8 provides a calm front-end for a chest X-ray prediction service. It does **not** provide a diagnosis—a clinician makes the final decision.
+> **Research & clinician-support notice:** CXR8 provides a calm front-end for a chest X-ray prediction service. It does **not** provide a diagnosisâ€”a clinician makes the final decision.
 
 ## Model & Service Status
 
-- **Architecture:** Four-block binary CNN (not VGG16) predicting a single `Pneumonia` probability (`0`–`1`), not all 14 NIH findings.
+- **Architecture:** Four-block binary CNN (not VGG16) predicting a single `Pneumonia` probability (`0`â€“`1`), not all 14 NIH findings.
 - **Validation:** Patient-disjoint train/validation/test split reporting ROC-AUC, PR-AUC, sensitivity, and specificity.
 - **Privacy by design:** PNG/JPEG uploads up to 15 MB. History is off by default and stores metadata only in `localStorage` (never images).
 
@@ -67,3 +67,4 @@ The static gate is demo-only (`clinician@cxr8.demo` / `CXR8demo!2026`) and unsui
 - Maintain separate Firebase projects for development and production.
 
 </details>
+
