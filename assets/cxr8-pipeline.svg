@@ -1,0 +1,93 @@
+<svg xmlns="http://w3.org" viewBox="0 0 900 260" width="900" height="260">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1320" />
+      <stop offset="100%" stop-color="#112238" />
+    </linearGradient>
+    <linearGradient id="pulse" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.2" />
+      <stop offset="50%" stop-color="#2dd4bf" stop-opacity="1" />
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.2" />
+    </linearGradient>
+    <clipPath id="xrayClip">
+      <rect x="44" y="68" width="128" height="128" rx="12" />
+    </clipPath>
+  </defs>
+
+  <rect width="900" height="260" rx="16" fill="url(#bg)" stroke="#1e3a5f" stroke-width="1.5" />
+
+  <text x="44" y="42" fill="#e2e8f0" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="18" font-weight="600">
+    CXR8 · Pneumonia Detection Using Chest X-rays
+  </text>
+  <text x="856" y="42" text-anchor="end" fill="#94a3b8" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="12">
+    Clinician-supportive research tool · Not a diagnosis
+  </text>
+
+  <rect x="44" y="68" width="128" height="128" rx="12" fill="#0f172a" stroke="#334155" stroke-width="1.5" />
+  <ellipse cx="90" cy="132" rx="22" ry="38" fill="#1e293b" stroke="#475569" stroke-width="1.5" />
+  <ellipse cx="126" cy="132" rx="22" ry="38" fill="#1e293b" stroke="#475569" stroke-width="1.5" />
+  <line x1="108" y1="88" x2="108" y2="174" stroke="#64748b" stroke-width="3" stroke-linecap="round" />
+
+  <g clip-path="url(#xrayClip)">
+    <rect x="44" y="68" width="128" height="4" fill="#2dd4bf" opacity="0.85">
+      <animate attributeName="y" values="68;192;68" dur="3.2s" repeatCount="indefinite" />
+    </rect>
+  </g>
+  <text x="108" y="220" text-anchor="middle" fill="#94a3b8" font-family="Segoe UI, Arial, sans-serif" font-size="12">
+    PNG / JPEG ≤ 15 MB
+  </text>
+
+  <line x1="176" y1="132" x2="254" y2="132" stroke="#1e3a5f" stroke-width="2.5" />
+  <circle cx="176" cy="132" r="4.5" fill="#2dd4bf">
+    <animate attributeName="cx" values="176;254" dur="1.6s" repeatCount="indefinite" />
+  </circle>
+
+  <text x="415" y="76" text-anchor="middle" fill="#cbd5e1" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="600">
+    Four-Block Binary CNN (Patient-Disjoint Split)
+  </text>
+
+  <rect x="260" y="92" width="66" height="80" rx="8" fill="#132a46" stroke="#38bdf8" stroke-width="1.5">
+    <animate attributeName="opacity" values="0.55;1;0.55" dur="2.4s" begin="0s" repeatCount="indefinite" />
+  </rect>
+  <text x="293" y="136" text-anchor="middle" fill="#e2e8f0" font-family="Segoe UI, Arial, sans-serif" font-size="12">Block 1</text>
+
+  <rect x="342" y="92" width="66" height="80" rx="8" fill="#132a46" stroke="#38bdf8" stroke-width="1.5">
+    <animate attributeName="opacity" values="0.55;1;0.55" dur="2.4s" begin="0.4s" repeatCount="indefinite" />
+  </rect>
+  <text x="375" y="136" text-anchor="middle" fill="#e2e8f0" font-family="Segoe UI, Arial, sans-serif" font-size="12">Block 2</text>
+
+  <rect x="424" y="92" width="66" height="80" rx="8" fill="#132a46" stroke="#2dd4bf" stroke-width="1.5">
+    <animate attributeName="opacity" values="0.55;1;0.55" dur="2.4s" begin="0.8s" repeatCount="indefinite" />
+  </rect>
+  <text x="457" y="136" text-anchor="middle" fill="#e2e8f0" font-family="Segoe UI, Arial, sans-serif" font-size="12">Block 3</text>
+
+  <rect x="506" y="92" width="66" height="80" rx="8" fill="#132a46" stroke="#2dd4bf" stroke-width="1.5">
+    <animate attributeName="opacity" values="0.55;1;0.55" dur="2.4s" begin="1.2s" repeatCount="indefinite" />
+  </rect>
+  <text x="539" y="136" text-anchor="middle" fill="#e2e8f0" font-family="Segoe UI, Arial, sans-serif" font-size="12">Block 4</text>
+
+  <text x="416" y="220" text-anchor="middle" fill="#94a3b8" font-family="Segoe UI, Arial, sans-serif" font-size="12">
+    Gradio API :7860 · Temporary upload processing
+  </text>
+
+  <line x1="576" y1="132" x2="658" y2="132" stroke="#1e3a5f" stroke-width="2.5" />
+  <circle cx="576" cy="132" r="4.5" fill="#38bdf8">
+    <animate attributeName="cx" values="576;658" dur="1.6s" begin="0.8s" repeatCount="indefinite" />
+  </circle>
+
+  <circle cx="754" cy="132" r="56" fill="none" stroke="#1e293b" stroke-width="10" />
+  <circle cx="754" cy="132" r="56" fill="none" stroke="#2dd4bf" stroke-width="10"
+          stroke-linecap="round" stroke-dasharray="352" stroke-dashoffset="352"
+          transform="rotate(-90 754 132)">
+    <animate attributeName="stroke-dashoffset" values="352;63;63;352" keyTimes="0;0.45;0.85;1" dur="4s" repeatCount="indefinite" />
+  </circle>
+  <text x="754" y="129" text-anchor="middle" fill="#f8fafc" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="700">
+    0.82
+  </text>
+  <text x="754" y="149" text-anchor="middle" fill="#94a3b8" font-family="Segoe UI, Arial, sans-serif" font-size="11">
+    Pneumonia
+  </text>
+  <text x="754" y="220" text-anchor="middle" fill="#94a3b8" font-family="Segoe UI, Arial, sans-serif" font-size="12">
+    Example JSON output
+  </text>
+</svg>
