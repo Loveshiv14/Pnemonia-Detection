@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/cxr8-pipeline.svg?v=3" alt="CXR8 Pneumonia Detection Pipeline" width="100%" />
+  <img src="assets/cxr8-pipeline.svg?v=4" alt="CXR8 Pneumonia Detection Pipeline" width="100%" />
 </p>
 
 > **Research & clinician-support notice:** CXR8 provides a calm front-end for a chest X-ray prediction service. It does **not** provide a diagnosis--a clinician makes the final decision.
