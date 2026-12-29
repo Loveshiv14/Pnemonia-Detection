@@ -1,0 +1,82 @@
+:root {
+  color-scheme: light;
+  --forest: #0F5132;
+  --forest-deep: #0A3F26;
+  --mint: #B7D9C1;
+  --mint-soft: #E7F0E8;
+  --ivory: #FAF9F4;
+  --paper: #FFFDF8;
+  --stone: #D6D3C8;
+  --stone-dark: #827F74;
+  --terracotta: #B4572F;
+  --ink: #173C2A;
+  --muted: #647267;
+  --line: rgba(15, 81, 50, 0.12);
+  --shadow-raised: 0 1px 0 rgba(255, 255, 255, 0.95) inset, 9px 12px 30px rgba(15, 81, 50, 0.07), -4px -4px 14px rgba(255, 255, 255, 0.75);
+  --shadow-soft: 0 1px 0 rgba(255, 255, 255, 0.9) inset, 4px 7px 18px rgba(15, 81, 50, 0.07);
+  --shadow-inset: inset 2px 3px 7px rgba(15, 81, 50, 0.09), inset -2px -2px 5px rgba(255, 255, 255, 0.8);
+  --serif: "Playfair Display", Georgia, serif;
+  --sans: "DM Sans", "Segoe UI", sans-serif;
+  --radius-card: 26px;
+  --radius-panel: 18px;
+  --radius-pill: 999px;
+  --focus: 0 0 0 3px rgba(15, 81, 50, 0.22);
+  --transition: 240ms ease;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  min-width: 320px;
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background:
+    radial-gradient(ellipse at 86% 0%, rgba(183, 217, 193, 0.14), transparent 30rem),
+    var(--ivory);
+  color: var(--forest);
+  font-family: var(--sans);
+  font-weight: 400;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+button,
+a,
+input,
+[role="button"] {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+[role="button"]:focus-visible {
+  outline: none;
+  box-shadow: var(--focus);
+}
+
+::selection {
+  color: var(--forest-deep);
+  background: var(--mint);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

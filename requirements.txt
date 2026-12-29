@@ -1,0 +1,8 @@
+--extra-index-url https://download.pytorch.org/whl/cu128
+keras>=3.15,<4
+torch==2.10.0+cu128
+numpy>=2.0
+pandas>=2.2
+Pillow>=11
+scikit-learn>=1.6
+gradio>=5,<6
