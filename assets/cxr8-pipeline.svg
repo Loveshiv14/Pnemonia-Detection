@@ -38,7 +38,7 @@
   </circle>
 
   <text x="415" y="76" text-anchor="middle" fill="#cbd5e1" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="600">
-    Four-Block Binary CNN (Patient-Disjoint Split)
+    VGG16-Model (Patient-Disjoint Split)
   </text>
 
   <rect x="260" y="92" width="66" height="80" rx="8" fill="#132a46" stroke="#38bdf8" stroke-width="1.5">
