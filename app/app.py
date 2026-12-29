@@ -19,28 +19,41 @@ from PIL import Image
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MODEL_PATH = ROOT / "artifacts" / "pneumonia_binary_nihcxr14.keras"
-REPORT_PATH = ROOT / "artifacts" / "pneumonia_training_report.json"
+VGG16_MODEL_PATH = ROOT / "artifacts" / "pneumonia_vgg16_nihcxr14.keras"
+VGG16_REPORT_PATH = ROOT / "artifacts" / "pneumonia_vgg16_training_report.json"
+LEGACY_MODEL_PATH = ROOT / "artifacts" / "pneumonia_binary_nihcxr14.keras"
+LEGACY_REPORT_PATH = ROOT / "artifacts" / "pneumonia_training_report.json"
 IMAGE_SIZE = (224, 224)
-MODEL_THRESHOLD = 0.5
 
 
-def load_model_and_report() -> tuple[keras.Model, float]:
-    if not MODEL_PATH.is_file() or not REPORT_PATH.is_file():
+def load_model_and_report() -> tuple[keras.Model, float, float, bool]:
+    """Load the VGG16 model if trained, otherwise fall back to the legacy 4-block CNN."""
+    if VGG16_MODEL_PATH.is_file() and VGG16_REPORT_PATH.is_file():
+        model_path, report_path, is_vgg16 = VGG16_MODEL_PATH, VGG16_REPORT_PATH, True
+    elif LEGACY_MODEL_PATH.is_file() and LEGACY_REPORT_PATH.is_file():
+        model_path, report_path, is_vgg16 = LEGACY_MODEL_PATH, LEGACY_REPORT_PATH, False
+    else:
         raise FileNotFoundError(
-            "Train the model first with `python -m app.train`; the trained model and report are required."
+            "Train the model first with `python -m app.train`; a trained model and report are required."
         )
-    report = json.loads(REPORT_PATH.read_text(encoding="utf-8"))
+    report = json.loads(report_path.read_text(encoding="utf-8"))
     positive_weight = report.get("positive_class_weight")
-    if not isinstance(positive_weight, (int, float)) or positive_weight < 1:
+    if not isinstance(positive_weight, (int, float)) or positive_weight <= 0:
         raise ValueError("Training report is missing a valid positive class weight.")
-    model = keras.models.load_model(MODEL_PATH, compile=False)
-    if model.input_shape != (None, 224, 224, 1) or model.output_shape != (None, 1):
-        raise ValueError("The trained model has an unexpected input or output shape.")
-    return model, float(positive_weight)
+    threshold = report.get("model_threshold", 0.5)
+    if not isinstance(threshold, (int, float)) or not (0.0 < threshold < 1.0):
+        threshold = 0.5
+    model = keras.models.load_model(model_path, compile=False)
+    expected_shape = (None, 224, 224, 3) if is_vgg16 else (None, 224, 224, 1)
+    if model.input_shape != expected_shape or model.output_shape != (None, 1):
+        raise ValueError(
+            f"The trained model ({model_path.name}) has an unexpected shape: "
+            f"{model.input_shape} -> {model.output_shape}"
+        )
+    return model, float(positive_weight), float(threshold), is_vgg16
 
 
-MODEL, POSITIVE_WEIGHT = load_model_and_report()
+MODEL, POSITIVE_WEIGHT, MODEL_THRESHOLD, IS_VGG16 = load_model_and_report()
 
 
 class Finding(TypedDict):
@@ -86,8 +99,13 @@ def predict_xray(image_path: str) -> Prediction:
         raise ValueError("Choose a chest X-ray image to continue.")
     try:
         with Image.open(image_path) as image:
-            image = image.convert("L").resize(IMAGE_SIZE, Image.Resampling.BILINEAR)
-            array = np.asarray(image, dtype=np.float32)[None, :, :, None] / 255.0
+            if IS_VGG16:
+                rgb = image.convert("RGB").resize(IMAGE_SIZE, Image.Resampling.BILINEAR)
+                array = np.asarray(rgb, dtype=np.float32)[None, :, :, :]
+                array = keras.applications.vgg16.preprocess_input(array)
+            else:
+                gray = image.convert("L").resize(IMAGE_SIZE, Image.Resampling.BILINEAR)
+                array = np.asarray(gray, dtype=np.float32)[None, :, :, None] / 255.0
         weighted_score = float(MODEL.predict(array, verbose=0)[0, 0])
         pneumonia_probability = posterior_probability(weighted_score)
         label = "Pneumonia" if pneumonia_probability >= MODEL_THRESHOLD else "No Pneumonia"

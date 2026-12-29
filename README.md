@@ -6,8 +6,10 @@
 
 ## Model & Service Status
 
-- **Architecture:** Four-block binary CNN (not VGG16) predicting a single `Pneumonia` probability (`0`â€“`1`), not all 14 NIH findings.
-- **Validation:** Patient-disjoint train/validation/test split reporting ROC-AUC, PR-AUC, sensitivity, and specificity.
+- **Architecture:** **VGG16** (`keras.applications.VGG16`, pretrained on ImageNet) predicting a single `Pneumonia` probability (`0`–`1`), not all 14 NIH findings. Grayscale X-rays are converted to 3-channel RGB (`224×224×3`) with `vgg16.preprocess_input`.
+- **Training strategy:** Two-stage transfer learning (frozen head → unfrozen `block5_*` fine-tuning) with balanced epochs (all positives + freshly sampled negatives per epoch), light augmentation, prior-odds probability adjustment, and validation-set threshold calibration.
+- **Validation:** Patient-disjoint train/validation/test split reporting ROC-AUC, PR-AUC, F1, sensitivity, and specificity on the full held-out test set.
+- **Backward compatibility:** `app/app.py` automatically loads `artifacts/pneumonia_vgg16_nihcxr14.keras` when present, and falls back to the legacy 4-block CNN (`pneumonia_binary_nihcxr14.keras`) otherwise.
 - **Privacy by design:** PNG/JPEG uploads up to 15 MB. History is off by default and stores metadata only in `localStorage` (never images).
 
 ## Quick Start
@@ -49,8 +51,9 @@ The Gradio service also returns formatted HTML as its second output; the static 
 
 - Images: `E:\CXR8_Pneumonia_Images\images`
 - Metadata: `data/Data_Entry_2017_v2020.csv`
-- Source checkpoint (never overwritten): `E:\CXR8_Pneumonia_Images\pneumonia_cnn_unvalidated_training_checkpoint_2026-11-14.keras`
-- Outputs: written separately under `artifacts/` (override flags with `python -m app.train --help`).
+- Pretrained backbone: `keras.applications.VGG16` (`weights="imagenet"`, downloaded automatically once)
+- Outputs: `artifacts/pneumonia_vgg16_nihcxr14.keras` and `artifacts/pneumonia_vgg16_training_report.json` (the legacy `pneumonia_binary_nihcxr14.keras` artifact is preserved and never overwritten).
+- Tune epochs, sampling ratio, and batch sizes via `.\.venv\Scripts\python.exe -m app.train --help`.
 
 </details>
 

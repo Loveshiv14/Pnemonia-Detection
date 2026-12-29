@@ -618,7 +618,7 @@ function resultTabContent() {
   }
   return `<div class="card interpretation-card">
     <p class="eyebrow">About this output</p>
-    <p>This binary four-block CNN checkpoint returns a single prior-adjusted <strong>Pneumonia</strong> probability trained on NIH ChestX-ray14 (research evaluation only). It does not predict the other 13 NIH findings or generate a localization heatmap.</p>
+    <p>This binary <strong>VGG16</strong> model (ImageNet transfer learning) returns a single prior-adjusted <strong>Pneumonia</strong> probability trained on NIH ChestX-ray14 (research evaluation only). It does not predict the other 13 NIH findings or generate a localization heatmap.</p>
     <p class="muted-note">All additional views — complement percentage, odds, log-odds, probability bands, cutoff position, and export formats — are derived mathematically from that single model probability. Decision support only; not a diagnosis.</p>
   </div>`;
 }
@@ -734,18 +734,18 @@ function aboutPage() {
     <p>CXR8 is a decision-support interface for reviewing chest X-rays with care and context.</p>
   </section>
   <div class="about-grid">
-    <article class="card about-card"><p class="eyebrow">Model</p><h2>Binary pneumonia CNN</h2><p>The local checkpoint is a four-block convolutional neural network that returns one prior-adjusted Pneumonia probability (positive class weight 77.35). It is not a VGG16 model and is for research evaluation only.</p></article>
+    <article class="card about-card"><p class="eyebrow">Model</p><h2>Binary pneumonia VGG16</h2><p>The local model is <strong>VGG16</strong> (ImageNet transfer learning, two-stage fine-tuning with unfrozen <code>block5_*</code>) predicting one prior-adjusted Pneumonia probability (balanced 1:5 sampling, prior odds factor 15.47). For research evaluation only.</p></article>
     <article class="card about-card"><p class="eyebrow">Dataset</p><h2>NIH ChestX-ray14</h2><p>112,120 frontal-view chest X-ray images (1,431 Pneumonia positive, 110,689 negative) split by patient: 78,447 train, 16,840 validation, and 16,833 test. Dataset labels are not a substitute for clinical interpretation.</p></article>
-    <article class="card about-card about-wide"><p class="eyebrow">Evaluation (research only)</p><h2>Recorded test metrics</h2>
-      <p class="breakdown-note">Measured on the held-out patient-disjoint test split (<code>pneumonia_training_report.json</code>). Severe class imbalance explains why accuracy is high while sensitivity at the 0.5 cutoff is 0.0%.</p>
+    <article class="card about-card about-wide"><p class="eyebrow">Evaluation (research only)</p><h2>Recorded VGG16 test metrics</h2>
+      <p class="breakdown-note">Measured on the full held-out patient-disjoint test split of 16,833 images (<code>pneumonia_vgg16_training_report.json</code>) using the validation-calibrated Youden's J threshold (<code>0.47%</code> / <code>0.0047</code>).</p>
       <div class="eval-metric-grid">
-        <div class="eval-metric"><strong>0.597</strong><span>ROC-AUC</span></div>
-        <div class="eval-metric"><strong>0.019</strong><span>PR-AUC</span></div>
-        <div class="eval-metric"><strong>98.8%</strong><span>Accuracy (imbalanced)</span></div>
-        <div class="eval-metric"><strong>0.0%</strong><span>Sensitivity @ 0.5</span></div>
-        <div class="eval-metric"><strong>100.0%</strong><span>Specificity @ 0.5</span></div>
+        <div class="eval-metric"><strong>0.699</strong><span>ROC-AUC</span></div>
+        <div class="eval-metric"><strong>0.036</strong><span>PR-AUC</span></div>
+        <div class="eval-metric"><strong>69.6%</strong><span>Sensitivity (144/207)</span></div>
+        <div class="eval-metric"><strong>58.6%</strong><span>Specificity</span></div>
+        <div class="eval-metric"><strong>0.47%</strong><span>Calibrated cutoff</span></div>
       </div>
-      <p class="muted-note" style="margin-top:12px">These metrics are research evaluation only and are <strong>not</strong> evidence of clinical validity.</p>
+      <p class="muted-note" style="margin-top:12px">Up from the legacy 4-block CNN (ROC-AUC <code>0.597</code>, PR-AUC <code>0.019</code>, Sensitivity <code>0.0%</code>). These metrics are research evaluation only and are <strong>not</strong> evidence of clinical validity.</p>
     </article>
     <article class="card about-card about-wide"><p class="eyebrow">Limitations</p><h2>One input, one perspective</h2><ul><li>Performance depends on the training data, severe class imbalance, and image quality.</li><li>Cannot predict disease spread speed, pathogen type, or clinical progression from a single image.</li><li>Do not use this tool as the sole basis for diagnosis or treatment decisions.</li></ul></article>
     <section class="decision-panel">${icons.spark}<div><h2>Decision support only</h2><p>This tool does not diagnose. A qualified clinician must review the image, consider the full clinical picture, and make the final decision.</p></div></section>
