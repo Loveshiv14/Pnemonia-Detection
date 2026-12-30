@@ -97,6 +97,8 @@ function unwrapPrediction(response) {
   return {
     label,
     confidence,
+    threshold: typeof value.threshold === "number" && Number.isFinite(value.threshold) && value.threshold > 0 && value.threshold < 1 ? value.threshold : 0.5,
+    rawScore: typeof value.raw_score === "number" && Number.isFinite(value.raw_score) && value.raw_score >= 0 && value.raw_score <= 1 ? value.raw_score : null,
     findings,
     heatmapUrl: typeof value.heatmap_url === "string" ? value.heatmap_url : null,
   };

@@ -64,6 +64,8 @@ class Finding(TypedDict):
 class Prediction(TypedDict):
     label: str
     confidence: float
+    threshold: float
+    raw_score: float
     findings: list[Finding]
 
 
@@ -112,6 +114,8 @@ def predict_xray(image_path: str) -> Prediction:
         return {
             "label": label,
             "confidence": max(pneumonia_probability, 1.0 - pneumonia_probability),
+            "threshold": MODEL_THRESHOLD,
+            "raw_score": weighted_score,
             "findings": [
                 {"name": "Pneumonia", "probability": pneumonia_probability},
             ],
@@ -122,11 +126,14 @@ def predict_xray(image_path: str) -> Prediction:
 
 def render_prediction(result: Prediction) -> str:
     probability = result["findings"][0]["probability"]
-    confidence = result["confidence"]
+    threshold = result.get("threshold", MODEL_THRESHOLD)
+    raw_score = result.get("raw_score", probability)
     label = html.escape(result["label"])
-    probability_percent = round(probability * 100)
-    confidence_percent = round(confidence * 100)
+    probability_pct = probability * 100
+    threshold_pct = threshold * 100
+    raw_pct = raw_score * 100
     outcome_class = "is-positive" if result["label"] == "Pneumonia" else "is-clear"
+    bar_width = min(max(probability_pct * 10 if probability_pct <= 10 else probability_pct, 0), 100)
     return f"""
     <section class="prediction-card {outcome_class}" aria-live="polite">
       <div class="prediction-heading">
@@ -136,18 +143,18 @@ def render_prediction(result: Prediction) -> str:
       <h2>{label}</h2>
       <div class="prediction-scores">
         <div class="prediction-score">
-          <span>Pneumonia probability</span>
-          <strong>{probability_percent}%</strong>
-          <div class="prediction-track" role="img" aria-label="Pneumonia probability {probability_percent}%">
-            <span style="width:{probability_percent}%"></span>
+          <span>Prior-adjusted probability</span>
+          <strong>{probability_pct:.2f}%</strong>
+          <div class="prediction-track" role="img" aria-label="Pneumonia probability {probability_pct:.2f}%">
+            <span style="width:{bar_width:.1f}%"></span>
           </div>
         </div>
         <div class="prediction-score">
-          <span>Model confidence</span>
-          <strong>{confidence_percent}%</strong>
+          <span>Raw VGG16 score (cutoff {threshold_pct:.2f}%)</span>
+          <strong>{raw_pct:.1f}%</strong>
         </div>
       </div>
-      <p class="prediction-note">Decision support only—not a diagnosis. A clinician should review the image and the full clinical picture.</p>
+      <p class="prediction-note">Calibrated screening cutoff: {threshold_pct:.2f}% prior-adjusted probability. Decision support only—not a diagnosis.</p>
     </section>
     """
 

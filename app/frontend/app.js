@@ -1,4 +1,4 @@
-import { analyzeImage, MAX_IMAGE_BYTES, validateImage } from "./api.js?v=gradio5-api";
+import { analyzeImage, MAX_IMAGE_BYTES, validateImage } from "./api.js?v=calibrated-cutoff";
 
 const HISTORY_KEY = "cxr8-history-v1";
 const AUTH_KEY = "cxr8-demo-auth-v1";
@@ -37,7 +37,7 @@ const state = {
   historyPeriod: "All",
   historyQuery: "",
   historyFilter: "All",
-  showAll: false,
+  showAll: true,
   saveToHistory: false,
   consentChecked: false,
 };
@@ -234,13 +234,21 @@ function formatLogOdds(probability) {
   return `${logit > 0 ? "+" : "−"}${Math.abs(logit).toFixed(2)}`;
 }
 
+function formatSmartPercent(probability) {
+  const pct = Math.min(Math.max(probability, 0), 1) * 100;
+  return `${pct.toFixed(pct < 10 ? 2 : 1)}%`;
+}
+
 function buildResultMetrics(result) {
   const p = Math.min(Math.max(result.findings[0]?.probability ?? 0, 0), 1);
   const complement = 1 - p;
   const percent = p * 100;
   const complementPercent = complement * 100;
+  const threshold = typeof result.threshold === "number" && Number.isFinite(result.threshold) && result.threshold > 0 && result.threshold < 1 ? result.threshold : 0.5;
+  const thresholdPct = threshold * 100;
+  const rawScore = typeof result.rawScore === "number" && Number.isFinite(result.rawScore) ? Math.min(Math.max(result.rawScore, 0), 1) : null;
   const confidence = Math.min(Math.max(result.confidence ?? Math.max(p, complement), 0), 1);
-  const cutoffDiff = percent - 50;
+  const cutoffDiff = percent - thresholdPct;
   const isPneumonia = result.label.toLowerCase() === "pneumonia";
   const band = getProbabilityBand(percent);
   const analyzedAt = result.analyzedAt || new Date().toISOString();
@@ -250,6 +258,9 @@ function buildResultMetrics(result) {
     complement,
     percent,
     complementPercent,
+    threshold,
+    thresholdPct,
+    rawScore,
     confidence,
     cutoffDiff,
     isPneumonia,
@@ -263,16 +274,18 @@ function buildResultMetrics(result) {
 
 function buildPlainTextReport(result, metrics) {
   const direction = metrics.cutoffDiff >= 0 ? "above" : "below";
+  const cutoffText = `${metrics.thresholdPct.toFixed(2)}%`;
   return [
     "CXR8 — Pneumonia Analysis Summary (Decision Support Only)",
     `File: ${metrics.fileName}`,
     `Analyzed: ${new Date(metrics.analyzedAt).toLocaleString()}`,
-    `Model classification: ${result.label} (50% cutoff)`,
-    `Pneumonia probability: ${formatPercent(metrics.p, 2)} (${metrics.p.toFixed(4)})`,
+    `Model classification: ${result.label} (calibrated ${cutoffText} cutoff)`,
+    `Pneumonia probability (prior-adjusted): ${formatPercent(metrics.p, 2)} (${metrics.p.toFixed(4)})`,
+    ...(metrics.rawScore !== null ? [`Raw VGG16 score (before prior adjustment): ${(metrics.rawScore * 100).toFixed(1)}% (${metrics.rawScore.toFixed(4)})`] : []),
     `No Pneumonia probability (complement): ${formatPercent(metrics.complement, 2)} (${metrics.complement.toFixed(4)})`,
     `Model confidence: ${formatPercent(metrics.confidence, 1)}`,
     `Probability band (non-diagnostic): ${metrics.band.label} (${metrics.band.range})`,
-    `Distance from 50% cutoff: ${Math.abs(metrics.cutoffDiff).toFixed(1)} percentage points ${direction}`,
+    `Distance from ${cutoffText} cutoff: ${Math.abs(metrics.cutoffDiff).toFixed(2)} percentage points ${direction}`,
     `Estimated odds (Pneumonia : No Pneumonia): ${metrics.odds}`,
     `Log-odds (logit): ${metrics.logOdds}`,
     `Display threshold applied: ${state.threshold}%`,
@@ -286,9 +299,10 @@ function buildExportJson(result, metrics) {
     file: metrics.fileName,
     analyzed_at: metrics.analyzedAt,
     label: result.label,
-    cutoff_percent: 50,
+    cutoff_percent: Number(metrics.thresholdPct.toFixed(4)),
     pneumonia_probability: Number(metrics.p.toFixed(6)),
     pneumonia_percent: Number(metrics.percent.toFixed(2)),
+    raw_model_score: metrics.rawScore !== null ? Number(metrics.rawScore.toFixed(6)) : null,
     no_pneumonia_probability: Number(metrics.complement.toFixed(6)),
     no_pneumonia_percent: Number(metrics.complementPercent.toFixed(2)),
     confidence: Number(metrics.confidence.toFixed(6)),
@@ -355,38 +369,46 @@ function triggerDownload(filename, content, mimeType) {
 function renderGaugeSvg(metrics) {
   const radius = 58;
   const circumference = 2 * Math.PI * radius;
-  const clamped = Math.min(Math.max(metrics.p, 0), 1);
+  const useZoom = metrics.percent <= 10 && metrics.thresholdPct <= 10;
+  const clamped = Math.min(Math.max(useZoom ? metrics.percent / 10 : metrics.p, 0), 1);
   const dash = clamped * circumference;
   const color = metrics.isPneumonia ? "var(--terracotta)" : "var(--forest)";
-  return `<svg class="gauge-svg" viewBox="0 0 148 148" role="img" aria-label="Pneumonia probability gauge showing ${formatPercent(metrics.p, 1)}">
+  const displayPct = formatSmartPercent(metrics.p);
+  return `<svg class="gauge-svg" viewBox="0 0 148 148" role="img" aria-label="Pneumonia probability gauge showing ${displayPct}">
     <circle cx="74" cy="74" r="${radius}" fill="none" stroke="#E4E2D9" stroke-width="14"></circle>
     <circle cx="74" cy="74" r="${radius}" fill="none" stroke="${color}" stroke-width="14" stroke-linecap="round"
       stroke-dasharray="${dash.toFixed(2)} ${circumference.toFixed(2)}" transform="rotate(-90 74 74)"></circle>
-    <text x="74" y="70" text-anchor="middle" class="gauge-value">${formatPercent(metrics.p, 1)}</text>
-    <text x="74" y="90" text-anchor="middle" class="gauge-sub">Pneumonia</text>
+    <text x="74" y="70" text-anchor="middle" class="gauge-value">${displayPct}</text>
+    <text x="74" y="90" text-anchor="middle" class="gauge-sub">${useZoom ? "0–10% scale" : "Pneumonia"}</text>
   </svg>`;
 }
 
 function renderResultCharts(metrics) {
-  const pinLeft = Math.min(Math.max(metrics.percent, 0), 100).toFixed(2);
-  const thresholdLeft = Math.min(Math.max(state.threshold, 0), 100);
+  const useZoom = metrics.percent <= 10 && metrics.thresholdPct <= 10;
+  const scaleMax = useZoom ? 10 : 100;
+  const scalePct = (val) => Math.min(Math.max((val / scaleMax) * 100, 0), 100).toFixed(2);
+  const pinLeft = scalePct(metrics.percent);
+  const cutoffLeft = scalePct(metrics.thresholdPct);
+  const thresholdLeft = Math.min(Math.max((state.threshold / scaleMax) * 100, 0), 100).toFixed(2);
+  const cutoffLabel = `${metrics.thresholdPct.toFixed(2)}%`;
   const pnWidth = Math.min(Math.max(metrics.percent, 0), 100).toFixed(2);
   const clearWidth = Math.min(Math.max(metrics.complementPercent, 0), 100).toFixed(2);
+  const ticks = useZoom ? ["0%", "2.5%", "5%", "7.5%", "10%"] : ["0%", "25%", "50%", "75%", "100%"];
   return `<section class="result-visual-grid" aria-label="Visual probability outputs">
     <article class="card visual-card gauge-card">
       <div class="visual-head">
         <p class="eyebrow">Radial gauge</p>
-        <span class="band-pill is-${metrics.band.tone}">${escapeHtml(metrics.band.label)} · ${escapeHtml(metrics.band.range)}</span>
+        <span class="band-pill is-${metrics.isPneumonia ? "positive" : "clear"}">${metrics.isPneumonia ? "Above" : "Below"} ${cutoffLabel} cutoff</span>
       </div>
       <div class="gauge-wrap">${renderGaugeSvg(metrics)}</div>
-      <p class="visual-caption">${escapeHtml(metrics.band.note)}</p>
+      <p class="visual-caption">${useZoom ? "Zoomed 0–10% scale for visibility near the 1.28% NIH base rate." : escapeHtml(metrics.band.note)}</p>
     </article>
     <article class="card visual-card scale-card">
       <div class="visual-head">
-        <p class="eyebrow">Spectrum &amp; cutoff position</p>
-        <span class="cutoff-delta">${Math.abs(metrics.cutoffDiff).toFixed(1)} pts ${metrics.cutoffDiff >= 0 ? "above" : "below"} 50%</span>
+        <p class="eyebrow">Spectrum &amp; cutoff position${useZoom ? " (zoomed 0–10%)" : ""}</p>
+        <span class="cutoff-delta">${Math.abs(metrics.cutoffDiff).toFixed(2)} pts ${metrics.cutoffDiff >= 0 ? "above" : "below"} ${cutoffLabel}</span>
       </div>
-      <div class="scale-container" role="img" aria-label="Probability position ${formatPercent(metrics.p, 1)} relative to the 50% model cutoff and ${state.threshold}% display threshold">
+      <div class="scale-container" role="img" aria-label="Probability position ${formatSmartPercent(metrics.p)} relative to the ${cutoffLabel} model cutoff">
         <div class="scale-track">
           <span class="scale-band scale-very-low"></span>
           <span class="scale-band scale-low"></span>
@@ -394,23 +416,23 @@ function renderResultCharts(metrics) {
           <span class="scale-band scale-elevated"></span>
           <span class="scale-band scale-high"></span>
         </div>
-        <span class="scale-marker is-cutoff" style="left:50%" title="Model cutoff (50%)">
-          <small>50% cutoff</small>
+        <span class="scale-marker is-cutoff" style="left:${cutoffLeft}%" title="Calibrated model cutoff (${cutoffLabel})">
+          <small>${cutoffLabel} cutoff</small>
         </span>
-        <span class="scale-marker is-threshold" id="scale-threshold-marker" style="left:${thresholdLeft}%" title="Display threshold (${thresholdLeft}%)">
-          <small id="scale-threshold-label">Display ${thresholdLeft}%</small>
+        <span class="scale-marker is-threshold" id="scale-threshold-marker" style="left:${thresholdLeft}%" title="Display threshold (${state.threshold}%)">
+          <small id="scale-threshold-label">Display ${state.threshold}%</small>
         </span>
         <span class="scale-pin ${metrics.isPneumonia ? "is-positive" : ""}" style="left:${pinLeft}%">
-          <strong>${formatPercent(metrics.p, 1)}</strong>
+          <strong>${formatSmartPercent(metrics.p)}</strong>
         </span>
       </div>
-      <div class="scale-ticks" aria-hidden="true"><span>0%</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span></div>
+      <div class="scale-ticks" aria-hidden="true">${ticks.map((t) => `<span>${t}</span>`).join("")}</div>
       <div class="split-block">
         <div class="split-labels">
-          <span><strong>Pneumonia</strong> ${formatPercent(metrics.p, 1)}</span>
-          <span><strong>No Pneumonia</strong> ${formatPercent(metrics.complement, 1)}</span>
+          <span><strong>Pneumonia</strong> ${formatSmartPercent(metrics.p)}</span>
+          <span><strong>No Pneumonia</strong> ${formatPercent(metrics.complement, 2)}</span>
         </div>
-        <div class="split-bar" role="img" aria-label="Class split: ${formatPercent(metrics.p, 1)} Pneumonia vs ${formatPercent(metrics.complement, 1)} No Pneumonia">
+        <div class="split-bar" role="img" aria-label="Class split: ${formatSmartPercent(metrics.p)} Pneumonia vs ${formatPercent(metrics.complement, 2)} No Pneumonia">
           <span class="split-pneumonia" style="width:${pnWidth}%"></span>
           <span class="split-clear" style="width:${clearWidth}%"></span>
         </div>
@@ -443,29 +465,29 @@ function resultPage() {
       <div class="result-score-grid">
         <div class="result-score result-score-primary">
           <span class="result-score-label">Pneumonia probability</span>
-          <strong>${formatPercent(metrics.p, 1)}</strong>
-          <div class="probability-meter" role="img" aria-label="Pneumonia probability ${formatPercent(metrics.p, 1)}"><span style="width:${metrics.percent.toFixed(1)}%"></span></div>
-          <span class="meter-caption">Exact score: ${metrics.p.toFixed(4)}</span>
+          <strong>${formatSmartPercent(metrics.p)}</strong>
+          <div class="probability-meter" role="img" aria-label="Pneumonia probability ${formatSmartPercent(metrics.p)}"><span style="width:${Math.min(metrics.percent <= 10 ? metrics.percent * 10 : metrics.percent, 100).toFixed(1)}%"></span></div>
+          <span class="meter-caption">Prior-adjusted (${metrics.p.toFixed(4)})</span>
         </div>
         <div class="result-score">
           <span class="result-score-label">No Pneumonia (complement)</span>
-          <strong>${formatPercent(metrics.complement, 1)}</strong>
-          <div class="probability-meter is-complement" role="img" aria-label="No Pneumonia probability ${formatPercent(metrics.complement, 1)}"><span style="width:${metrics.complementPercent.toFixed(1)}%"></span></div>
+          <strong>${formatPercent(metrics.complement, 2)}</strong>
+          <div class="probability-meter is-complement" role="img" aria-label="No Pneumonia probability ${formatPercent(metrics.complement, 2)}"><span style="width:${metrics.complementPercent.toFixed(1)}%"></span></div>
           <span class="meter-caption">100% − Pneumonia %</span>
         </div>
         <div class="result-score">
-          <span class="result-score-label">Model confidence</span>
-          <strong>${formatPercent(metrics.confidence, 1)}</strong>
-          <span class="meter-caption">Confidence in displayed class</span>
+          <span class="result-score-label">${metrics.rawScore !== null ? "Raw VGG16 score" : "Model confidence"}</span>
+          <strong>${metrics.rawScore !== null ? `${(metrics.rawScore * 100).toFixed(1)}%` : formatPercent(metrics.confidence, 1)}</strong>
+          <span class="meter-caption">${metrics.rawScore !== null ? "Before prior-odds adjustment" : "Confidence in displayed class"}</span>
         </div>
         <div class="result-score">
-          <span class="result-score-label">Gap to 50% cutoff</span>
-          <strong>${metrics.cutoffDiff >= 0 ? "+" : "−"}${Math.abs(metrics.cutoffDiff).toFixed(1)} pts</strong>
-          <span class="meter-caption">${metrics.cutoffDiff >= 0 ? "Above" : "Below"} classification cutoff</span>
+          <span class="result-score-label">Gap to ${metrics.thresholdPct.toFixed(2)}% cutoff</span>
+          <strong>${metrics.cutoffDiff >= 0 ? "+" : "−"}${Math.abs(metrics.cutoffDiff).toFixed(2)} pts</strong>
+          <span class="meter-caption">${metrics.cutoffDiff >= 0 ? "Above" : "Below"} calibrated cutoff</span>
         </div>
       </div>
-      <p class="confidence-line">The model uses a fixed 50% pneumonia-probability cutoff for this classification. Decision support only — not a diagnosis.</p>
-      <span class="result-status">${metrics.isPneumonia ? `${icons.alert} Above the model's 50% classification cutoff` : `${icons.check} Below the model's 50% classification cutoff`}</span>
+      <p class="confidence-line">The model uses its validation-calibrated ${metrics.thresholdPct.toFixed(2)}% prior-adjusted cutoff (Youden's J) for classification. Decision support only — not a diagnosis.</p>
+      <span class="result-status">${metrics.isPneumonia ? `${icons.alert} Above the model's calibrated ${metrics.thresholdPct.toFixed(2)}% cutoff` : `${icons.check} Below the model's calibrated ${metrics.thresholdPct.toFixed(2)}% cutoff`}</span>
     </section>
     <figure class="card preview-card" aria-label="Submitted X-ray preview">${image}</figure>
   </div>
@@ -492,10 +514,11 @@ function resultPage() {
 
 function probabilityRow(label, probability, isFlagged, isComplement = false) {
   const pct = Math.min(Math.max(probability, 0), 1) * 100;
+  const barWidth = !isComplement && pct <= 10 ? pct * 10 : pct;
   return `<div class="finding-row ${isFlagged ? "is-pneumonia" : ""} ${isComplement ? "is-complement-row" : ""}">
     <div class="finding-name">${isFlagged ? `${icons.alert} ` : ""}${escapeHtml(label)}${isFlagged ? '<span class="finding-status">Meets or exceeds display threshold</span>' : isComplement ? '<span class="finding-status">Complement of pneumonia score</span>' : '<span class="finding-status">Below display threshold</span>'}</div>
-    <div class="finding-bar" aria-hidden="true"><span style="width:${pct.toFixed(1)}%"></span></div>
-    <span class="finding-value">${pct.toFixed(1)}%</span>
+    <div class="finding-bar" aria-hidden="true"><span style="width:${Math.min(barWidth, 100).toFixed(1)}%"></span></div>
+    <span class="finding-value">${formatSmartPercent(probability)}</span>
   </div>`;
 }
 
@@ -503,6 +526,7 @@ function resultTabContent() {
   if (!state.result) return "";
   const metrics = buildResultMetrics(state.result);
   const meetsThreshold = metrics.percent >= state.threshold;
+  const cutoffLabel = `${metrics.thresholdPct.toFixed(2)}%`;
   if (state.resultTab === "Summary") {
     const showPneumonia = state.showAll || meetsThreshold;
     const rows = [];
@@ -512,8 +536,8 @@ function resultTabContent() {
     return `<div class="findings-list">${rows.join("")}</div>
       <div class="card interpretation-card">
         <p class="eyebrow">Plain-language summary</p>
-        <p>For <strong>${escapeHtml(metrics.fileName)}</strong>, the binary model estimated a <strong>${formatPercent(metrics.p, 1)}</strong> probability of pneumonia and a <strong>${formatPercent(metrics.complement, 1)}</strong> complement for no pneumonia. That puts the image <strong>${Math.abs(metrics.cutoffDiff).toFixed(1)} percentage points ${direction}</strong> the fixed 50% classification cutoff (${escapeHtml(metrics.band.label.toLowerCase())} band, ${escapeHtml(metrics.band.range)}).</p>
-        ${!showPneumonia ? `<p class="muted-note">Pneumonia is hidden from the rows above because ${formatPercent(metrics.p, 1)} is below your ${state.threshold}% display threshold. Toggle "Always show pneumonia score" or lower the slider to display it.</p>` : ""}
+        <p>For <strong>${escapeHtml(metrics.fileName)}</strong>, the VGG16 model estimated a <strong>${formatSmartPercent(metrics.p)}</strong> prior-adjusted probability of pneumonia${metrics.rawScore !== null ? ` (raw score <strong>${(metrics.rawScore * 100).toFixed(1)}%</strong> before prior adjustment)` : ""} and a <strong>${formatPercent(metrics.complement, 2)}</strong> complement for no pneumonia. That puts the image <strong>${Math.abs(metrics.cutoffDiff).toFixed(2)} percentage points ${direction}</strong> the calibrated <strong>${cutoffLabel}</strong> classification cutoff.</p>
+        ${!showPneumonia ? `<p class="muted-note">Pneumonia is hidden from the rows above because ${formatSmartPercent(metrics.p)} is below your ${state.threshold}% display threshold. Toggle "Always show pneumonia score" or lower the slider to display it.</p>` : ""}
       </div>`;
   }
   if (state.resultTab === "Breakdown") {
@@ -524,35 +548,41 @@ function resultTabContent() {
       { id: "elevated", label: "Elevated", range: "50–74%" },
       { id: "high", label: "High", range: "75–100%" },
     ];
-    const cutoffs = [5, 10, 20, 30, 50, 75];
+    const cutoffs = [Number(metrics.thresholdPct.toFixed(2)), 1, 2, 5, 10, 50]
+      .filter((v, idx, arr) => arr.indexOf(v) === idx)
+      .sort((a, b) => a - b);
+    const modelCutoffRounded = Number(metrics.thresholdPct.toFixed(2));
     return `<div class="breakdown-grid">
       <div class="card breakdown-card">
         <p class="eyebrow">Numeric statistics</p>
         <table class="metrics-table">
           <tbody>
             <tr><th scope="row">Pneumonia probability</th><td>${metrics.p.toFixed(4)} (${formatPercent(metrics.p, 2)})</td></tr>
+            ${metrics.rawScore !== null ? `<tr><th scope="row">Raw VGG16 score (1:5 prior)</th><td>${metrics.rawScore.toFixed(4)} (${(metrics.rawScore * 100).toFixed(1)}%)</td></tr>` : ""}
             <tr><th scope="row">No Pneumonia (complement)</th><td>${metrics.complement.toFixed(4)} (${formatPercent(metrics.complement, 2)})</td></tr>
             <tr><th scope="row">Model confidence</th><td>${metrics.confidence.toFixed(4)} (${formatPercent(metrics.confidence, 2)})</td></tr>
             <tr><th scope="row">Estimated odds (P : No P)</th><td>${escapeHtml(metrics.odds)}</td></tr>
             <tr><th scope="row">Log-odds (logit)</th><td>${escapeHtml(metrics.logOdds)}</td></tr>
-            <tr><th scope="row">Distance from 50% cutoff</th><td>${metrics.cutoffDiff >= 0 ? "+" : "−"}${Math.abs(metrics.cutoffDiff).toFixed(2)} pts</td></tr>
+            <tr><th scope="row">Calibrated cutoff (Youden's J)</th><td>${cutoffLabel}</td></tr>
+            <tr><th scope="row">Distance from ${cutoffLabel} cutoff</th><td>${metrics.cutoffDiff >= 0 ? "+" : "−"}${Math.abs(metrics.cutoffDiff).toFixed(2)} pts</td></tr>
             <tr><th scope="row">Current display threshold</th><td>${state.threshold}% (${meetsThreshold ? "Flagged" : "Not flagged"})</td></tr>
           </tbody>
         </table>
       </div>
       <div class="card breakdown-card">
         <p class="eyebrow">Cutoff sensitivity preview</p>
-        <p class="breakdown-note">Shows how the display flag behaves at common cutoffs. The model score itself never changes.</p>
+        <p class="breakdown-note">Shows how the classification flag behaves at the calibrated model cutoff and other reference points.</p>
         <table class="metrics-table">
           <thead><tr><th scope="col">Cutoff</th><th scope="col">Flag status</th><th scope="col">Difference</th></tr></thead>
           <tbody>
             ${cutoffs.map((c) => {
               const flagged = metrics.percent >= c;
               const diff = metrics.percent - c;
-              return `<tr class="${c === 50 ? "is-model-cutoff" : ""}">
-                <td>${c}%${c === 50 ? ' <span class="tiny-tag">Model</span>' : ""}</td>
+              const isModel = c === modelCutoffRounded;
+              return `<tr class="${isModel ? "is-model-cutoff" : ""}">
+                <td>${c}%${isModel ? ' <span class="tiny-tag">Model</span>' : ""}</td>
                 <td><span class="flag-chip ${flagged ? "is-flagged" : "is-clear"}">${flagged ? "Flagged" : "Below"}</span></td>
-                <td>${diff >= 0 ? "+" : "−"}${Math.abs(diff).toFixed(1)} pts</td>
+                <td>${diff >= 0 ? "+" : "−"}${Math.abs(diff).toFixed(2)} pts</td>
               </tr>`;
             }).join("")}
           </tbody>
@@ -1040,7 +1070,9 @@ function bindResultEvents() {
     const marker = document.querySelector("#scale-threshold-marker");
     const markerLabel = document.querySelector("#scale-threshold-label");
     if (marker) {
-      marker.style.left = `${state.threshold}%`;
+      const metrics = state.result ? buildResultMetrics(state.result) : null;
+      const scaleMax = metrics && metrics.percent <= 10 && metrics.thresholdPct <= 10 ? 10 : 100;
+      marker.style.left = `${Math.min(Math.max((state.threshold / scaleMax) * 100, 0), 100).toFixed(2)}%`;
       marker.title = `Display threshold (${state.threshold}%)`;
     }
     if (markerLabel) markerLabel.textContent = `Display ${state.threshold}%`;
