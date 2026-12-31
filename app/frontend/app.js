@@ -1,11 +1,16 @@
-import { analyzeImage, MAX_IMAGE_BYTES, validateImage } from "./api.js?v=calibrated-cutoff";
+import { analyzeImage, MAX_IMAGE_BYTES, validateImage } from "./api.js?v=firebase-render";
+import {
+  getCurrentUser,
+  initAuth,
+  isAuthenticated,
+  isFirebaseConfigured,
+  resetPassword,
+  signIn,
+  signOutUser,
+  signUp,
+} from "./auth.js?v=firebase-render";
 
 const HISTORY_KEY = "cxr8-history-v1";
-const AUTH_KEY = "cxr8-demo-auth-v1";
-const DEMO_CREDENTIALS = {
-  email: "clinician@cxr8.demo",
-  password: "CXR8demo!2026",
-};
 const app = document.querySelector("#app");
 const toastRegion = document.querySelector("#toast-region");
 let historyReadErrorShown = false;
@@ -33,13 +38,15 @@ const state = {
   uploadProgress: null,
   controller: null,
   threshold: 50,
-  resultTab: "Summary",
+  resultTab: "Overview",
   historyPeriod: "All",
   historyQuery: "",
   historyFilter: "All",
   showAll: true,
   saveToHistory: false,
   consentChecked: false,
+  authReady: false,
+  authMode: "signin",
 };
 
 function escapeHtml(value) {
@@ -53,14 +60,6 @@ function currentPage() {
   const page = location.hash.replace(/^#\/?/, "") || "upload";
   if (!isAuthenticated() && page !== "login") return "login";
   return page;
-}
-
-function isAuthenticated() {
-  try {
-    return sessionStorage.getItem(AUTH_KEY) === "true";
-  } catch {
-    return false;
-  }
 }
 
 function layout(content, page) {
@@ -86,7 +85,11 @@ function layout(content, page) {
 }
 
 function render() {
-  const page = currentPage();
+  let page = currentPage();
+  if (page === "analysing" && !state.controller) {
+    location.hash = "#/upload";
+    page = "upload";
+  }
   let content = "";
   if (page === "login") content = loginPage();
   else if (page === "upload") content = uploadPage();
@@ -101,32 +104,44 @@ function render() {
 }
 
 function loginPage() {
+  const firebaseEnabled = isFirebaseConfigured();
+  const isSignup = firebaseEnabled && state.authMode === "signup";
+  const user = getCurrentUser();
+  if (user && isAuthenticated()) {
+    location.hash = "#/upload";
+  }
   return `<section class="login-grid">
     <div class="login-intro">
       <p class="eyebrow">CXR8 &nbsp; / &nbsp; Sign in</p>
       <h1>A calm place for a careful second look.</h1>
-      <p>Use the local demo account to explore the clinician-support experience. This mode does not connect to a real patient or identity service.</p>
+      <p>${firebaseEnabled
+        ? "Sign in with your clinician account to access the chest X-ray screening workspace."
+        : "Sign in to explore the clinician-support experience. Add your Firebase config in config.js to switch to live Firebase Authentication."}</p>
     </div>
     <section class="card login-card" aria-labelledby="login-title">
-      <p class="eyebrow">Demo access</p>
-      <h2 id="login-title">Welcome back.</h2>
+      <p class="eyebrow">${firebaseEnabled ? "Clinician access" : "Local demo access"}</p>
+      <h2 id="login-title">${isSignup ? "Create your account." : "Welcome back."}</h2>
+      ${firebaseEnabled ? `
+        <div class="segmented auth-mode-tabs" role="tablist" aria-label="Authentication mode">
+          <button class="segment" type="button" role="tab" aria-selected="${!isSignup}" data-auth-mode="signin">Sign in</button>
+          <button class="segment" type="button" role="tab" aria-selected="${isSignup}" data-auth-mode="signup">Create account</button>
+        </div>` : ""}
       <form id="login-form" novalidate>
         <label class="login-field" for="login-email">
           <span>Email</span>
-          <input id="login-email" name="email" type="email" autocomplete="email" placeholder="clinician@cxr8.demo" required>
+          <input id="login-email" name="email" type="email" autocomplete="email" placeholder="you@hospital.org" required>
         </label>
         <label class="login-field" for="login-password">
           <span>Password</span>
-          <input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="Enter the demo password" required>
+          <input id="login-password" name="password" type="password" autocomplete="${isSignup ? "new-password" : "current-password"}" placeholder="${isSignup ? "At least 6 characters" : "Enter your password"}" required>
         </label>
         <p class="login-error" id="login-error" role="alert"></p>
-        <button class="button button-primary login-button" type="submit">Sign in <span aria-hidden="true">→</span></button>
+        <button class="button button-primary login-button" id="login-submit" type="submit">${isSignup ? "Create account" : "Sign in"} <span aria-hidden="true">→</span></button>
+        ${firebaseEnabled && !isSignup ? '<button class="button button-quiet auth-reset-btn" id="reset-password-btn" type="button">Forgot password?</button>' : ""}
       </form>
-      <div class="demo-credentials" aria-label="Demo credentials">
-        <span class="eyebrow">Demo credentials</span>
-        <p><strong>Email</strong><code>${DEMO_CREDENTIALS.email}</code></p>
-        <p><strong>Password</strong><code>${DEMO_CREDENTIALS.password}</code></p>
-      </div>
+      <p class="small-note">${icons.lock} &nbsp; ${firebaseEnabled
+        ? "Protected by Firebase Authentication."
+        : "Local demo gate active. Set window.CXR8_FIREBASE_CONFIG in config.js for Firebase Auth."}</p>
     </section>
   </section>`;
 }
@@ -239,6 +254,64 @@ function formatSmartPercent(probability) {
   return `${pct.toFixed(pct < 10 ? 2 : 1)}%`;
 }
 
+function getScreeningLevel(probability, threshold) {
+  const safeThreshold = Math.max(threshold || 0.0047, 1e-6);
+  const ratio = probability / safeThreshold;
+  if (ratio < 0.5) {
+    return {
+      level: "Low",
+      tone: "clear",
+      summary: "No strong signs of pneumonia were detected on this X-ray.",
+      nextAction: "Routine follow-up if symptoms continue",
+      comparison: "Well below review level",
+      positionPct: Math.min(20, Math.max(5, ratio * 38)),
+      ratio,
+    };
+  }
+  if (ratio < 1.0) {
+    return {
+      level: "Low–Borderline",
+      tone: "clear",
+      summary: "This X-ray is below the review line, though not at the very bottom.",
+      nextAction: "Share with a doctor if you have cough or fever",
+      comparison: "Slightly below review level",
+      positionPct: 22 + (ratio - 0.5) * 44,
+      ratio,
+    };
+  }
+  if (ratio < 3.0) {
+    return {
+      level: "Moderate",
+      tone: "caution",
+      summary: "Some subtle patterns crossed our screening line and should be reviewed.",
+      nextAction: "Ask a doctor to review this X-ray",
+      comparison: `${ratio.toFixed(1)}× above review level`,
+      positionPct: 48 + ((ratio - 1.0) / 2.0) * 18,
+      ratio,
+    };
+  }
+  if (ratio < 8.0) {
+    return {
+      level: "Elevated",
+      tone: "positive",
+      summary: "Noticeable patterns associated with pneumonia were flagged for medical review.",
+      nextAction: "Have a doctor review this X-ray soon",
+      comparison: `${ratio.toFixed(1)}× above review level`,
+      positionPct: 68 + ((ratio - 3.0) / 5.0) * 15,
+      ratio,
+    };
+  }
+  return {
+    level: "High",
+    tone: "positive",
+    summary: "Stronger patterns associated with pneumonia were flagged. Please have a doctor examine this scan promptly.",
+    nextAction: "Prompt review by a doctor",
+    comparison: `${ratio >= 100 ? "100+" : ratio.toFixed(1)}× above review level`,
+    positionPct: Math.min(95, 84 + Math.min(ratio - 8, 12) * 0.9),
+    ratio,
+  };
+}
+
 function buildResultMetrics(result) {
   const p = Math.min(Math.max(result.findings[0]?.probability ?? 0, 0), 1);
   const complement = 1 - p;
@@ -251,6 +324,7 @@ function buildResultMetrics(result) {
   const cutoffDiff = percent - thresholdPct;
   const isPneumonia = result.label.toLowerCase() === "pneumonia";
   const band = getProbabilityBand(percent);
+  const screening = getScreeningLevel(p, threshold);
   const analyzedAt = result.analyzedAt || new Date().toISOString();
   const fileName = result.fileName || state.file?.name || "chest-xray";
   return {
@@ -265,6 +339,8 @@ function buildResultMetrics(result) {
     cutoffDiff,
     isPneumonia,
     band,
+    screening,
+    headline: isPneumonia ? "Signs of pneumonia detected" : "No strong signs of pneumonia",
     analyzedAt,
     fileName,
     odds: formatOdds(p),
@@ -273,24 +349,22 @@ function buildResultMetrics(result) {
 }
 
 function buildPlainTextReport(result, metrics) {
-  const direction = metrics.cutoffDiff >= 0 ? "above" : "below";
-  const cutoffText = `${metrics.thresholdPct.toFixed(2)}%`;
   return [
-    "CXR8 — Pneumonia Analysis Summary (Decision Support Only)",
+    "CXR8 — Chest X-ray Screening Summary",
     `File: ${metrics.fileName}`,
-    `Analyzed: ${new Date(metrics.analyzedAt).toLocaleString()}`,
-    `Model classification: ${result.label} (calibrated ${cutoffText} cutoff)`,
-    `Pneumonia probability (prior-adjusted): ${formatPercent(metrics.p, 2)} (${metrics.p.toFixed(4)})`,
-    ...(metrics.rawScore !== null ? [`Raw VGG16 score (before prior adjustment): ${(metrics.rawScore * 100).toFixed(1)}% (${metrics.rawScore.toFixed(4)})`] : []),
-    `No Pneumonia probability (complement): ${formatPercent(metrics.complement, 2)} (${metrics.complement.toFixed(4)})`,
-    `Model confidence: ${formatPercent(metrics.confidence, 1)}`,
-    `Probability band (non-diagnostic): ${metrics.band.label} (${metrics.band.range})`,
-    `Distance from ${cutoffText} cutoff: ${Math.abs(metrics.cutoffDiff).toFixed(2)} percentage points ${direction}`,
-    `Estimated odds (Pneumonia : No Pneumonia): ${metrics.odds}`,
-    `Log-odds (logit): ${metrics.logOdds}`,
-    `Display threshold applied: ${state.threshold}%`,
+    `Checked on: ${new Date(metrics.analyzedAt).toLocaleString()}`,
     "",
-    "Note: Decision support only — not a diagnosis. A qualified clinician must review the image and the full clinical picture.",
+    `Result: ${metrics.headline}`,
+    `Screening level: ${metrics.screening.level} (${metrics.screening.comparison})`,
+    `In plain words: ${metrics.screening.summary}`,
+    `Suggested next step: ${metrics.screening.nextAction}`,
+    "",
+    "Important: This is an AI screening aid, NOT a medical diagnosis. Only a qualified doctor can diagnose or treat pneumonia.",
+    "",
+    "--- Technical reference (optional) ---",
+    `Model label: ${result.label}`,
+    `Risk score: ${formatPercent(metrics.p, 2)} (review cutoff: ${metrics.thresholdPct.toFixed(2)}%)`,
+    ...(metrics.rawScore !== null ? [`Model score (balanced scale): ${(metrics.rawScore * 100).toFixed(1)}%`] : []),
   ].join("\n");
 }
 
@@ -384,60 +458,31 @@ function renderGaugeSvg(metrics) {
 }
 
 function renderResultCharts(metrics) {
-  const useZoom = metrics.percent <= 10 && metrics.thresholdPct <= 10;
-  const scaleMax = useZoom ? 10 : 100;
-  const scalePct = (val) => Math.min(Math.max((val / scaleMax) * 100, 0), 100).toFixed(2);
-  const pinLeft = scalePct(metrics.percent);
-  const cutoffLeft = scalePct(metrics.thresholdPct);
-  const thresholdLeft = Math.min(Math.max((state.threshold / scaleMax) * 100, 0), 100).toFixed(2);
-  const cutoffLabel = `${metrics.thresholdPct.toFixed(2)}%`;
-  const pnWidth = Math.min(Math.max(metrics.percent, 0), 100).toFixed(2);
-  const clearWidth = Math.min(Math.max(metrics.complementPercent, 0), 100).toFixed(2);
-  const ticks = useZoom ? ["0%", "2.5%", "5%", "7.5%", "10%"] : ["0%", "25%", "50%", "75%", "100%"];
-  return `<section class="result-visual-grid" aria-label="Visual probability outputs">
-    <article class="card visual-card gauge-card">
-      <div class="visual-head">
-        <p class="eyebrow">Radial gauge</p>
-        <span class="band-pill is-${metrics.isPneumonia ? "positive" : "clear"}">${metrics.isPneumonia ? "Above" : "Below"} ${cutoffLabel} cutoff</span>
+  const markerLeft = metrics.screening.positionPct.toFixed(1);
+  return `<section class="card simple-meter-card" aria-label="Plain-language screening meter">
+    <div class="visual-head">
+      <p class="eyebrow">How this scan compares</p>
+      <span class="band-pill is-${metrics.screening.tone}">${escapeHtml(metrics.screening.level)} concern level</span>
+    </div>
+    <div class="simple-meter-wrap" role="img" aria-label="Screening level ${escapeHtml(metrics.screening.level)}: ${escapeHtml(metrics.screening.comparison)}">
+      <div class="simple-meter-track">
+        <span class="sm-low"></span>
+        <span class="sm-watch"></span>
+        <span class="sm-high"></span>
       </div>
-      <div class="gauge-wrap">${renderGaugeSvg(metrics)}</div>
-      <p class="visual-caption">${useZoom ? "Zoomed 0–10% scale for visibility near the 1.28% NIH base rate." : escapeHtml(metrics.band.note)}</p>
-    </article>
-    <article class="card visual-card scale-card">
-      <div class="visual-head">
-        <p class="eyebrow">Spectrum &amp; cutoff position${useZoom ? " (zoomed 0–10%)" : ""}</p>
-        <span class="cutoff-delta">${Math.abs(metrics.cutoffDiff).toFixed(2)} pts ${metrics.cutoffDiff >= 0 ? "above" : "below"} ${cutoffLabel}</span>
-      </div>
-      <div class="scale-container" role="img" aria-label="Probability position ${formatSmartPercent(metrics.p)} relative to the ${cutoffLabel} model cutoff">
-        <div class="scale-track">
-          <span class="scale-band scale-very-low"></span>
-          <span class="scale-band scale-low"></span>
-          <span class="scale-band scale-moderate"></span>
-          <span class="scale-band scale-elevated"></span>
-          <span class="scale-band scale-high"></span>
-        </div>
-        <span class="scale-marker is-cutoff" style="left:${cutoffLeft}%" title="Calibrated model cutoff (${cutoffLabel})">
-          <small>${cutoffLabel} cutoff</small>
-        </span>
-        <span class="scale-marker is-threshold" id="scale-threshold-marker" style="left:${thresholdLeft}%" title="Display threshold (${state.threshold}%)">
-          <small id="scale-threshold-label">Display ${state.threshold}%</small>
-        </span>
-        <span class="scale-pin ${metrics.isPneumonia ? "is-positive" : ""}" style="left:${pinLeft}%">
-          <strong>${formatSmartPercent(metrics.p)}</strong>
-        </span>
-      </div>
-      <div class="scale-ticks" aria-hidden="true">${ticks.map((t) => `<span>${t}</span>`).join("")}</div>
-      <div class="split-block">
-        <div class="split-labels">
-          <span><strong>Pneumonia</strong> ${formatSmartPercent(metrics.p)}</span>
-          <span><strong>No Pneumonia</strong> ${formatPercent(metrics.complement, 2)}</span>
-        </div>
-        <div class="split-bar" role="img" aria-label="Class split: ${formatSmartPercent(metrics.p)} Pneumonia vs ${formatPercent(metrics.complement, 2)} No Pneumonia">
-          <span class="split-pneumonia" style="width:${pnWidth}%"></span>
-          <span class="split-clear" style="width:${clearWidth}%"></span>
-        </div>
-      </div>
-    </article>
+      <span class="simple-meter-divider" style="left:46%" title="Review line">
+        <small>Review line</small>
+      </span>
+      <span class="simple-meter-pin is-${metrics.screening.tone}" style="left:${markerLeft}%">
+        <strong>This X-ray</strong>
+      </span>
+    </div>
+    <div class="simple-meter-labels" aria-hidden="true">
+      <span>Clear / Low</span>
+      <span>Worth checking</span>
+      <span>Higher concern</span>
+    </div>
+    <p class="visual-caption">This visual compares your scan against the model's screening line. It is <strong>not</strong> a final diagnosis — a doctor always confirms the result.</p>
   </section>`;
 }
 
@@ -445,135 +490,105 @@ function resultPage() {
   if (!state.result) {
     return `<section class="card empty-state"><p class="eyebrow">03 &nbsp; Result</p><h2>No result to show yet.</h2><p>Choose an image to begin an analysis.</p><a class="button button-primary" href="#/upload">Back to upload</a></section>`;
   }
-  const { label, heatmapUrl } = state.result;
+  const { heatmapUrl } = state.result;
   const metrics = buildResultMetrics(state.result);
   const image = state.previewUrl ? `<img src="${state.previewUrl}" alt="Chest X-ray submitted for analysis">` : '<div class="xray-placeholder" role="img" aria-label="X-ray preview unavailable">Preview unavailable</div>';
-  const heatmap = heatmapUrl ? `<label class="switch-row heatmap-toggle"><input id="heatmap-switch" type="checkbox"><span class="switch-track" aria-hidden="true"></span><span>Show model attention overlay</span></label>` : "";
-  const tabs = ["Summary", "Breakdown", "Next steps", "Export", "About"];
+  const heatmap = heatmapUrl ? `<label class="switch-row heatmap-toggle"><input id="heatmap-switch" type="checkbox"><span class="switch-track" aria-hidden="true"></span><span>Show highlighted areas</span></label>` : "";
+  const tabs = ["Overview", "Next steps", "Technical details", "Export"];
   return `<section class="page-heading">
     <p class="eyebrow holiday-eyebrow">${icons.holidayTrees} Christmas edition &nbsp; / &nbsp; 03 Result</p>
-    <h1>A measured second look.</h1>
-    <p class="result-file-meta">${escapeHtml(metrics.fileName)} · Analyzed ${new Date(metrics.analyzedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</p>
+    <h1>Your screening result.</h1>
+    <p class="result-file-meta">${escapeHtml(metrics.fileName)} · Checked ${new Date(metrics.analyzedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</p>
   </section>
   <div class="result-top">
     <section class="card result-summary ${metrics.isPneumonia ? "is-positive" : "is-clear"}" aria-live="polite">
       <div class="result-title-row">
-        <p class="eyebrow">Model output</p>
-        <span class="band-pill is-${metrics.band.tone}">${escapeHtml(metrics.band.label)} estimate</span>
+        <p class="eyebrow">AI screening result</p>
+        <span class="band-pill is-${metrics.screening.tone}">${metrics.isPneumonia ? "Needs doctor review" : "Low screening signal"}</span>
       </div>
-      <h1>${escapeHtml(label)}</h1>
-      <div class="result-score-grid">
-        <div class="result-score result-score-primary">
-          <span class="result-score-label">Pneumonia probability</span>
-          <strong>${formatSmartPercent(metrics.p)}</strong>
-          <div class="probability-meter" role="img" aria-label="Pneumonia probability ${formatSmartPercent(metrics.p)}"><span style="width:${Math.min(metrics.percent <= 10 ? metrics.percent * 10 : metrics.percent, 100).toFixed(1)}%"></span></div>
-          <span class="meter-caption">Prior-adjusted (${metrics.p.toFixed(4)})</span>
+      <h1>${escapeHtml(metrics.headline)}</h1>
+      <p class="confidence-line" style="margin-top:8px">${escapeHtml(metrics.screening.summary)}</p>
+      <div class="simple-cards-grid">
+        <div class="simple-stat-card">
+          <span>Screening level</span>
+          <strong>${escapeHtml(metrics.screening.level)}</strong>
+          <small>${escapeHtml(metrics.screening.comparison)}</small>
         </div>
-        <div class="result-score">
-          <span class="result-score-label">No Pneumonia (complement)</span>
-          <strong>${formatPercent(metrics.complement, 2)}</strong>
-          <div class="probability-meter is-complement" role="img" aria-label="No Pneumonia probability ${formatPercent(metrics.complement, 2)}"><span style="width:${metrics.complementPercent.toFixed(1)}%"></span></div>
-          <span class="meter-caption">100% − Pneumonia %</span>
-        </div>
-        <div class="result-score">
-          <span class="result-score-label">${metrics.rawScore !== null ? "Raw VGG16 score" : "Model confidence"}</span>
-          <strong>${metrics.rawScore !== null ? `${(metrics.rawScore * 100).toFixed(1)}%` : formatPercent(metrics.confidence, 1)}</strong>
-          <span class="meter-caption">${metrics.rawScore !== null ? "Before prior-odds adjustment" : "Confidence in displayed class"}</span>
-        </div>
-        <div class="result-score">
-          <span class="result-score-label">Gap to ${metrics.thresholdPct.toFixed(2)}% cutoff</span>
-          <strong>${metrics.cutoffDiff >= 0 ? "+" : "−"}${Math.abs(metrics.cutoffDiff).toFixed(2)} pts</strong>
-          <span class="meter-caption">${metrics.cutoffDiff >= 0 ? "Above" : "Below"} calibrated cutoff</span>
+        <div class="simple-stat-card">
+          <span>Recommended step</span>
+          <strong class="is-action-text">${escapeHtml(metrics.screening.nextAction)}</strong>
+          <small>Always combine with symptoms &amp; exam</small>
         </div>
       </div>
-      <p class="confidence-line">The model uses its validation-calibrated ${metrics.thresholdPct.toFixed(2)}% prior-adjusted cutoff (Youden's J) for classification. Decision support only — not a diagnosis.</p>
-      <span class="result-status">${metrics.isPneumonia ? `${icons.alert} Above the model's calibrated ${metrics.thresholdPct.toFixed(2)}% cutoff` : `${icons.check} Below the model's calibrated ${metrics.thresholdPct.toFixed(2)}% cutoff`}</span>
+      <span class="result-status">${metrics.isPneumonia ? `${icons.alert} Screening aid only — please consult a doctor` : `${icons.check} Screening aid only — consult a doctor if unwell`}</span>
     </section>
     <figure class="card preview-card" aria-label="Submitted X-ray preview">${image}</figure>
   </div>
   ${renderResultCharts(metrics)}
   <section class="result-lower">
-    <div class="card result-tools">
-      <div class="slider-group">
-        <label class="slider-heading" for="threshold-slider"><span>Display threshold</span><output id="threshold-output">${state.threshold}%</output></label>
-        <input id="threshold-slider" type="range" min="0" max="100" value="${state.threshold}" style="--range-progress:${state.threshold}%" aria-label="Display threshold for flagged findings">
-        <p class="file-note">Moves the display marker and flagging rule only. It never changes the model output.</p>
-      </div>
-      <div class="tools-right">
-        ${heatmap}
-        <label class="switch-row"><input id="show-all-switch" type="checkbox" ${state.showAll ? "checked" : ""}><span class="switch-track" aria-hidden="true"></span><span>Always show pneumonia score</span></label>
-      </div>
-    </div>
+    ${heatmap ? `<div class="card result-tools">${heatmap}</div>` : ""}
     <div class="result-tabs segmented" role="tablist" aria-label="Result details">
       ${tabs.map((tab) => `<button role="tab" class="segment" aria-selected="${state.resultTab === tab}" data-result-tab="${tab}">${tab}</button>`).join("")}
     </div>
     <section class="result-panel-body" id="result-tab-content" role="tabpanel" aria-live="polite">${resultTabContent()}</section>
   </section>
-  <div class="upload-action"><a class="button button-secondary" href="#/upload">← Back</a><a class="button button-quiet" href="#/history">View history →</a></div>`;
-}
-
-function probabilityRow(label, probability, isFlagged, isComplement = false) {
-  const pct = Math.min(Math.max(probability, 0), 1) * 100;
-  const barWidth = !isComplement && pct <= 10 ? pct * 10 : pct;
-  return `<div class="finding-row ${isFlagged ? "is-pneumonia" : ""} ${isComplement ? "is-complement-row" : ""}">
-    <div class="finding-name">${isFlagged ? `${icons.alert} ` : ""}${escapeHtml(label)}${isFlagged ? '<span class="finding-status">Meets or exceeds display threshold</span>' : isComplement ? '<span class="finding-status">Complement of pneumonia score</span>' : '<span class="finding-status">Below display threshold</span>'}</div>
-    <div class="finding-bar" aria-hidden="true"><span style="width:${Math.min(barWidth, 100).toFixed(1)}%"></span></div>
-    <span class="finding-value">${formatSmartPercent(probability)}</span>
-  </div>`;
+  <div class="upload-action"><a class="button button-secondary" href="#/upload">← Check another X-ray</a><a class="button button-quiet" href="#/history">View history →</a></div>`;
 }
 
 function resultTabContent() {
   if (!state.result) return "";
   const metrics = buildResultMetrics(state.result);
-  const meetsThreshold = metrics.percent >= state.threshold;
   const cutoffLabel = `${metrics.thresholdPct.toFixed(2)}%`;
-  if (state.resultTab === "Summary") {
-    const showPneumonia = state.showAll || meetsThreshold;
-    const rows = [];
-    if (showPneumonia) rows.push(probabilityRow("Pneumonia", metrics.p, meetsThreshold, false));
-    rows.push(probabilityRow("No Pneumonia (complement)", metrics.complement, false, true));
-    const direction = metrics.cutoffDiff >= 0 ? "above" : "below";
-    return `<div class="findings-list">${rows.join("")}</div>
-      <div class="card interpretation-card">
-        <p class="eyebrow">Plain-language summary</p>
-        <p>For <strong>${escapeHtml(metrics.fileName)}</strong>, the VGG16 model estimated a <strong>${formatSmartPercent(metrics.p)}</strong> prior-adjusted probability of pneumonia${metrics.rawScore !== null ? ` (raw score <strong>${(metrics.rawScore * 100).toFixed(1)}%</strong> before prior adjustment)` : ""} and a <strong>${formatPercent(metrics.complement, 2)}</strong> complement for no pneumonia. That puts the image <strong>${Math.abs(metrics.cutoffDiff).toFixed(2)} percentage points ${direction}</strong> the calibrated <strong>${cutoffLabel}</strong> classification cutoff.</p>
-        ${!showPneumonia ? `<p class="muted-note">Pneumonia is hidden from the rows above because ${formatSmartPercent(metrics.p)} is below your ${state.threshold}% display threshold. Toggle "Always show pneumonia score" or lower the slider to display it.</p>` : ""}
-      </div>`;
+  if (state.resultTab === "Overview") {
+    return `<div class="next-steps-grid">
+      <div class="card next-steps-card">
+        <p class="eyebrow">What this result means</p>
+        <ul class="guidance-list">
+          ${metrics.isPneumonia
+            ? `<li>The AI noticed visual patterns in <strong>${escapeHtml(metrics.fileName)}</strong> that are sometimes linked to pneumonia.</li>
+               <li>This <strong>does not confirm</strong> pneumonia. Other conditions (or even normal lung shadows) can look similar.</li>
+               <li>Please share this X-ray with a doctor so they can check it alongside your symptoms and exam.</li>`
+            : `<li>The AI did <strong>not</strong> see strong patterns of pneumonia in <strong>${escapeHtml(metrics.fileName)}</strong>.</li>
+               <li>A low screening result <strong>cannot completely rule out</strong> pneumonia, especially in early stages.</li>
+               <li>If you still have a cough, fever, or trouble breathing, a doctor should still evaluate you.</li>`}
+        </ul>
+      </div>
+      <div class="card next-steps-card">
+        <p class="eyebrow">What this tool cannot check</p>
+        <ul class="guidance-list">
+          <li>It cannot diagnose asthma, bronchitis, tuberculosis, or other lung conditions.</li>
+          <li>It cannot tell whether an illness is viral, bacterial, or how fast it might change.</li>
+          <li>Numbers for specialists are available in the <strong>Technical details</strong> tab.</li>
+        </ul>
+      </div>
+    </div>`;
   }
-  if (state.resultTab === "Breakdown") {
-    const bands = [
-      { id: "very-low", label: "Very low", range: "0–9%" },
-      { id: "low", label: "Low", range: "10–29%" },
-      { id: "moderate", label: "Moderate", range: "30–49%" },
-      { id: "elevated", label: "Elevated", range: "50–74%" },
-      { id: "high", label: "High", range: "75–100%" },
-    ];
+  if (state.resultTab === "Technical details") {
     const cutoffs = [Number(metrics.thresholdPct.toFixed(2)), 1, 2, 5, 10, 50]
       .filter((v, idx, arr) => arr.indexOf(v) === idx)
       .sort((a, b) => a - b);
     const modelCutoffRounded = Number(metrics.thresholdPct.toFixed(2));
     return `<div class="breakdown-grid">
       <div class="card breakdown-card">
-        <p class="eyebrow">Numeric statistics</p>
+        <p class="eyebrow">Model numbers (for technical review)</p>
+        <p class="breakdown-note">Pneumonia is rare in the training dataset (1.28%), so even positive X-rays have small prior-adjusted percentages.</p>
         <table class="metrics-table">
           <tbody>
             <tr><th scope="row">Pneumonia probability</th><td>${metrics.p.toFixed(4)} (${formatPercent(metrics.p, 2)})</td></tr>
-            ${metrics.rawScore !== null ? `<tr><th scope="row">Raw VGG16 score (1:5 prior)</th><td>${metrics.rawScore.toFixed(4)} (${(metrics.rawScore * 100).toFixed(1)}%)</td></tr>` : ""}
-            <tr><th scope="row">No Pneumonia (complement)</th><td>${metrics.complement.toFixed(4)} (${formatPercent(metrics.complement, 2)})</td></tr>
-            <tr><th scope="row">Model confidence</th><td>${metrics.confidence.toFixed(4)} (${formatPercent(metrics.confidence, 2)})</td></tr>
+            ${metrics.rawScore !== null ? `<tr><th scope="row">Raw VGG16 score (1:5 scale)</th><td>${metrics.rawScore.toFixed(4)} (${(metrics.rawScore * 100).toFixed(1)}%)</td></tr>` : ""}
+            <tr><th scope="row">Complement (100% − Pneumonia %)</th><td>${formatPercent(metrics.complement, 2)}</td></tr>
+            <tr><th scope="row">Calibrated cutoff (Youden's J)</th><td>${cutoffLabel}</td></tr>
+            <tr><th scope="row">Relative to cutoff</th><td>${metrics.screening.ratio.toFixed(2)}×</td></tr>
             <tr><th scope="row">Estimated odds (P : No P)</th><td>${escapeHtml(metrics.odds)}</td></tr>
             <tr><th scope="row">Log-odds (logit)</th><td>${escapeHtml(metrics.logOdds)}</td></tr>
-            <tr><th scope="row">Calibrated cutoff (Youden's J)</th><td>${cutoffLabel}</td></tr>
-            <tr><th scope="row">Distance from ${cutoffLabel} cutoff</th><td>${metrics.cutoffDiff >= 0 ? "+" : "−"}${Math.abs(metrics.cutoffDiff).toFixed(2)} pts</td></tr>
-            <tr><th scope="row">Current display threshold</th><td>${state.threshold}% (${meetsThreshold ? "Flagged" : "Not flagged"})</td></tr>
           </tbody>
         </table>
       </div>
       <div class="card breakdown-card">
-        <p class="eyebrow">Cutoff sensitivity preview</p>
-        <p class="breakdown-note">Shows how the classification flag behaves at the calibrated model cutoff and other reference points.</p>
+        <p class="eyebrow">Cutoff reference table</p>
+        <p class="breakdown-note">How this scan compares to the calibrated model cutoff and other reference thresholds.</p>
         <table class="metrics-table">
-          <thead><tr><th scope="col">Cutoff</th><th scope="col">Flag status</th><th scope="col">Difference</th></tr></thead>
+          <thead><tr><th scope="col">Cutoff</th><th scope="col">Status</th><th scope="col">Difference</th></tr></thead>
           <tbody>
             ${cutoffs.map((c) => {
               const flagged = metrics.percent >= c;
@@ -587,12 +602,6 @@ function resultTabContent() {
             }).join("")}
           </tbody>
         </table>
-      </div>
-      <div class="card breakdown-card breakdown-wide">
-        <p class="eyebrow">Non-diagnostic probability bands</p>
-        <div class="band-grid">
-          ${bands.map((b) => `<div class="band-cell ${b.id === metrics.band.id ? "is-active" : ""}"><strong>${b.label}</strong><span>${b.range}</span>${b.id === metrics.band.id ? '<small>This image</small>' : ""}</div>`).join("")}
-        </div>
       </div>
     </div>`;
   }
@@ -825,33 +834,53 @@ function bindPageEvents(page) {
 function bindLoginEvents() {
   const form = document.querySelector("#login-form");
   const error = document.querySelector("#login-error");
-  form.addEventListener("submit", (event) => {
+  const submitBtn = document.querySelector("#login-submit");
+
+  document.querySelectorAll("[data-auth-mode]").forEach((button) => {
+    button.addEventListener("click", () => {
+      state.authMode = button.dataset.authMode;
+      render();
+    });
+  });
+
+  document.querySelector("#reset-password-btn")?.addEventListener("click", async () => {
+    const email = document.querySelector("#login-email").value.trim();
+    error.textContent = "";
+    try {
+      await resetPassword(email);
+      showToast("Reset email sent.", `Check ${email} for a password reset link.`);
+    } catch (err) {
+      error.textContent = err.message;
+    }
+  });
+
+  form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const email = document.querySelector("#login-email").value.trim().toLowerCase();
+    error.textContent = "";
+    const email = document.querySelector("#login-email").value.trim();
     const password = document.querySelector("#login-password").value;
-    if (email === DEMO_CREDENTIALS.email && password === DEMO_CREDENTIALS.password) {
-      try {
-        sessionStorage.setItem(AUTH_KEY, "true");
-      } catch {
-        error.textContent = "This browser blocked sign-in storage. Allow session storage and try again.";
-        return;
+    submitBtn.disabled = true;
+    try {
+      if (isFirebaseConfigured() && state.authMode === "signup") {
+        await signUp(email, password);
+        showToast("Account created.", "Welcome to CXR8.");
+      } else {
+        await signIn(email, password);
+        showToast("Welcome.", isFirebaseConfigured() ? "Signed in with Firebase." : "The demo workspace is ready.");
       }
       location.hash = "#/upload";
       render();
-      showToast("Welcome.", "The demo workspace is ready.");
-      return;
+    } catch (err) {
+      error.textContent = err.message;
+      document.querySelector("#login-password").focus();
+    } finally {
+      if (document.contains(submitBtn)) submitBtn.disabled = false;
     }
-    error.textContent = "Those details didn't match the demo account.";
-    document.querySelector("#login-password").focus();
   });
 }
 
-function logout() {
-  try {
-    sessionStorage.removeItem(AUTH_KEY);
-  } catch {
-    // The login route will still clear access for the current rendered view.
-  }
+async function logout() {
+  await signOutUser();
   location.hash = "#/login";
   render();
 }
@@ -988,7 +1017,7 @@ async function beginAnalysis() {
       fileName: state.file.name,
       analyzedAt: new Date().toISOString(),
     };
-    state.resultTab = "Summary";
+    state.resultTab = "Overview";
     let historyError = "";
     if (state.saveToHistory) {
       try {
@@ -1016,7 +1045,12 @@ async function beginAnalysis() {
 }
 
 function cancelAnalysis() {
-  state.controller?.abort();
+  if (state.controller) {
+    state.controller.abort();
+    return;
+  }
+  location.hash = "#/upload";
+  render();
 }
 
 async function copyText(text, successMessage) {
@@ -1185,4 +1219,12 @@ function formatBytes(bytes) {
 
 document.addEventListener("paste", handlePaste);
 window.addEventListener("hashchange", render);
-render();
+
+initAuth(() => {
+  if (!state.authReady) {
+    state.authReady = true;
+    render();
+    return;
+  }
+  render();
+});

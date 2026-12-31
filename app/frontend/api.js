@@ -1,4 +1,6 @@
-const GRADIO_ORIGIN = "http://127.0.0.1:7860";
+const CONFIGURED_ORIGIN = typeof globalThis !== "undefined" && typeof globalThis.CXR8_API_ORIGIN === "string" ? globalThis.CXR8_API_ORIGIN.trim().replace(/\/+$/, "") : "";
+const GRADIO_HOST = typeof location !== "undefined" && location.hostname ? location.hostname : "127.0.0.1";
+const GRADIO_ORIGIN = CONFIGURED_ORIGIN || `http://${GRADIO_HOST}:7860`;
 const GRADIO_API_BASE = `${GRADIO_ORIGIN}/gradio_api`;
 const MAX_FILE_BYTES = 15 * 1024 * 1024;
 const ACCEPTED_TYPES = new Set(["image/jpeg", "image/png"]);
@@ -24,6 +26,7 @@ function requestWithProgress(url, formData, signal, onProgress) {
     const request = new XMLHttpRequest();
     request.open("POST", url);
     request.responseType = "json";
+    request.timeout = 20000;
     request.upload.onprogress = (event) => {
       if (event.lengthComputable) onProgress(event.loaded, event.total);
     };
@@ -34,7 +37,8 @@ function requestWithProgress(url, formData, signal, onProgress) {
       }
       reject(new Error(`Image upload failed (${request.status}). Try again.`));
     };
-    request.onerror = () => reject(new Error("Could not reach the analysis service."));
+    request.onerror = () => reject(new Error("Could not reach the analysis service. Make sure the backend is running on port 7860."));
+    request.ontimeout = () => reject(new Error("Image upload timed out. Make sure the backend is running on port 7860."));
     request.onabort = () => reject(new DOMException("Analysis cancelled.", "AbortError"));
     signal?.addEventListener("abort", () => request.abort(), { once: true });
     request.send(formData);
@@ -104,8 +108,27 @@ function unwrapPrediction(response) {
   };
 }
 
+async function fetchWithTimeout(url, options = {}, timeoutMs = 45000) {
+  const controller = new AbortController();
+  const outerSignal = options.signal;
+  const onAbort = () => controller.abort();
+  outerSignal?.addEventListener("abort", onAbort, { once: true });
+  const timer = globalThis.setTimeout(() => controller.abort(new DOMException("Analysis timed out.", "TimeoutError")), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } catch (err) {
+    if (controller.signal.reason?.name === "TimeoutError") {
+      throw new Error("The analysis service took too long to respond. Please try again.");
+    }
+    throw err;
+  } finally {
+    globalThis.clearTimeout(timer);
+    outerSignal?.removeEventListener("abort", onAbort);
+  }
+}
+
 async function postJson(url, body, signal) {
-  const response = await fetch(url, {
+  const response = await fetchWithTimeout(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -157,7 +180,7 @@ function parseSseResult(streamText) {
 }
 
 async function fetchEventStreamResult(url, signal) {
-  const response = await fetch(url, { signal });
+  const response = await fetchWithTimeout(url, { signal }, 60000);
   if (!response.ok) {
     throw new Error(`The analysis service returned an error (${response.status}).`);
   }

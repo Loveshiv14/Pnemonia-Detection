@@ -96,11 +96,49 @@ def remove_temporary_upload(image_path: str) -> None:
             logging.exception("Could not remove temporary uploaded image: %s", uploaded_path)
 
 
+def validate_chest_xray_image(image: Image.Image) -> None:
+    """Reject clearly non-X-ray uploads (color photos, line art, blank frames, banners)."""
+    width, height = image.size
+    if width < 64 or height < 64:
+        raise gr.Error(
+            "Image is too small. Please upload a clear frontal chest X-ray (PNG or JPEG)."
+        )
+    aspect = width / max(height, 1)
+    if aspect < 0.55 or aspect > 1.80:
+        raise gr.Error(
+            "This image does not look like a chest X-ray (unusual aspect ratio). Please upload a frontal chest X-ray."
+        )
+    rgb = np.asarray(
+        image.convert("RGB").resize(IMAGE_SIZE, Image.Resampling.BILINEAR),
+        dtype=np.float32,
+    )
+    r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    chroma = np.maximum(np.maximum(np.abs(r - g), np.abs(g - b)), np.abs(r - b))
+    if float(chroma.mean()) > 12.0 or float(np.quantile(chroma, 0.95)) > 35.0:
+        raise gr.Error(
+            "This appears to be a color image, not a chest X-ray. Please upload a grayscale frontal chest X-ray."
+        )
+    gray = 0.299 * r + 0.587 * g + 0.114 * b
+    gray_std = float(gray.std())
+    gray_mean = float(gray.mean())
+    if gray_std < 18.0 or gray_mean < 25.0 or gray_mean > 225.0:
+        raise gr.Error(
+            "This image is too blank, dark, or bright to be a chest X-ray. Please upload a valid frontal chest X-ray."
+        )
+    extreme_frac = float(((gray <= 10) | (gray >= 245)).mean())
+    mid_frac = float(((gray >= 30) & (gray <= 220)).mean())
+    if extreme_frac > 0.55 or mid_frac < 0.35:
+        raise gr.Error(
+            "This image does not look like a chest X-ray (high-contrast graphic, screenshot, or illustration detected). Please upload a frontal chest X-ray."
+        )
+
+
 def predict_xray(image_path: str) -> Prediction:
     if not image_path:
-        raise ValueError("Choose a chest X-ray image to continue.")
+        raise gr.Error("Choose a chest X-ray image to continue.")
     try:
         with Image.open(image_path) as image:
+            validate_chest_xray_image(image)
             if IS_VGG16:
                 rgb = image.convert("RGB").resize(IMAGE_SIZE, Image.Resampling.BILINEAR)
                 array = np.asarray(rgb, dtype=np.float32)[None, :, :, :]
@@ -318,8 +356,8 @@ with gr.Blocks(
 
 if __name__ == "__main__":
     demo.launch(
-        server_name="127.0.0.1",
-        server_port=7860,
-        share=False,
+        server_name="0.0.0.0",
+        server_port=int(os.environ.get("PORT", "7860")),
+        share=os.environ.get("GRADIO_SHARE", "").lower() == "true",
         max_file_size="15mb",
     )
