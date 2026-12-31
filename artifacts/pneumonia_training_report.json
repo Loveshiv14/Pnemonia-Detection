@@ -1,0 +1,24 @@
+{
+  "dataset": "NIH ChestX-ray14",
+  "target": "Pneumonia",
+  "images": 112120,
+  "positive_images": 1431,
+  "negative_images": 110689,
+  "patient_disjoint_split": {
+    "train_images": 78447,
+    "validation_images": 16840,
+    "test_images": 16833
+  },
+  "positive_class_weight": 77.35080363382251,
+  "probability_correction": "weighted_binary_cross_entropy_prior_adjustment",
+  "model_threshold": 0.5,
+  "best_validation_pr_auc": 0.016021542251110077,
+  "test_metrics": {
+    "roc_auc": 0.5965066356111811,
+    "pr_auc": 0.01872736487283325,
+    "accuracy": 0.987702726786669,
+    "sensitivity_at_0_5": 0.0,
+    "specificity_at_0_5": 1.0
+  },
+  "model_file": "pneumonia_binary_nihcxr14.keras"
+}
