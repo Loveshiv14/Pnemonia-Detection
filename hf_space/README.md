@@ -7,7 +7,7 @@ sdk: gradio
 sdk_version: 5.50.0
 app_file: app.py
 pinned: false
-short_description: Binary VGG16 chest X-ray screening API (decision support only)
+short_description: Chest X-Ray Pneumonia Detection with VGG16
 ---
 
 # CXR8 — Pneumonia Detection API (VGG16)
