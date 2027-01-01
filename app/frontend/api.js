@@ -1,6 +1,4 @@
-const CONFIGURED_ORIGIN = typeof globalThis !== "undefined" && typeof globalThis.CXR8_API_ORIGIN === "string" ? globalThis.CXR8_API_ORIGIN.trim().replace(/\/+$/, "") : "";
-const GRADIO_HOST = typeof location !== "undefined" && location.hostname ? location.hostname : "127.0.0.1";
-const GRADIO_ORIGIN = CONFIGURED_ORIGIN || `http://${GRADIO_HOST}:7860`;
+const GRADIO_ORIGIN = "http://127.0.0.1:7860";
 const GRADIO_API_BASE = `${GRADIO_ORIGIN}/gradio_api`;
 const MAX_FILE_BYTES = 15 * 1024 * 1024;
 const ACCEPTED_TYPES = new Set(["image/jpeg", "image/png"]);
@@ -26,7 +24,7 @@ function requestWithProgress(url, formData, signal, onProgress) {
     const request = new XMLHttpRequest();
     request.open("POST", url);
     request.responseType = "json";
-    request.timeout = 20000;
+    request.timeout = 60000;
     request.upload.onprogress = (event) => {
       if (event.lengthComputable) onProgress(event.loaded, event.total);
     };
@@ -180,12 +178,28 @@ function parseSseResult(streamText) {
 }
 
 async function fetchEventStreamResult(url, signal) {
-  const response = await fetchWithTimeout(url, { signal }, 60000);
-  if (!response.ok) {
-    throw new Error(`The analysis service returned an error (${response.status}).`);
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  signal?.addEventListener("abort", onAbort, { once: true });
+  const timer = globalThis.setTimeout(
+    () => controller.abort(new DOMException("Analysis timed out.", "TimeoutError")),
+    5 * 60 * 1000,
+  );
+  try {
+    const response = await fetch(url, { signal: controller.signal });
+    if (!response.ok) {
+      throw new Error(`The analysis service returned an error (${response.status}).`);
+    }
+    return parseSseResult(await response.text());
+  } catch (error) {
+    if (controller.signal.reason?.name === "TimeoutError") {
+      throw new Error("The analysis service did not finish within 5 minutes. Please try again.");
+    }
+    throw error;
+  } finally {
+    globalThis.clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
   }
-  const streamText = await response.text();
-  return parseSseResult(streamText);
 }
 
 export async function analyzeImage(file, { signal, onUploadProgress, onStage } = {}) {

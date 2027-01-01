@@ -332,7 +332,7 @@ with gr.Blocks(
             analyze_button = gr.Button("Analyze X-ray", variant="primary")
             gr.Markdown(
                 "PNG or JPEG · up to 15 MB\n\n"
-                "**Privacy note:** the image is sent to the configured analysis "
+                "**Privacy note:** the image is sent to the local analysis "
                 "service and removed from its temporary upload cache after prediction.",
                 elem_classes="service-note",
             )
@@ -356,8 +356,8 @@ with gr.Blocks(
 
 if __name__ == "__main__":
     demo.launch(
-        server_name="0.0.0.0",
-        server_port=int(os.environ.get("PORT", "7860")),
-        share=os.environ.get("GRADIO_SHARE", "").lower() == "true",
+        server_name="127.0.0.1",
+        server_port=7860,
+        share=False,
         max_file_size="15mb",
     )

@@ -1,14 +1,4 @@
-import { analyzeImage, MAX_IMAGE_BYTES, validateImage } from "./api.js?v=firebase-render";
-import {
-  getCurrentUser,
-  initAuth,
-  isAuthenticated,
-  isFirebaseConfigured,
-  resetPassword,
-  signIn,
-  signOutUser,
-  signUp,
-} from "./auth.js?v=firebase-render";
+import { analyzeImage, MAX_IMAGE_BYTES, validateImage } from "./api.js";
 
 const HISTORY_KEY = "cxr8-history-v1";
 const app = document.querySelector("#app");
@@ -45,8 +35,6 @@ const state = {
   showAll: true,
   saveToHistory: false,
   consentChecked: false,
-  authReady: false,
-  authMode: "signin",
 };
 
 function escapeHtml(value) {
@@ -57,9 +45,7 @@ function escapeHtml(value) {
 
 function currentPage() {
   if (location.pathname.replace(/\/+$/, "").endsWith("/design-system")) return "design-system";
-  const page = location.hash.replace(/^#\/?/, "") || "upload";
-  if (!isAuthenticated() && page !== "login") return "login";
-  return page;
+  return location.hash.replace(/^#\/?/, "") || "upload";
 }
 
 function layout(content, page) {
@@ -76,7 +62,6 @@ function layout(content, page) {
         ${state.result ? `<a class="nav-link" href="#/result" ${page === "result" ? 'aria-current="page"' : ""}>Result</a>` : ""}
         <a class="nav-link" href="#/history" ${page === "history" ? 'aria-current="page"' : ""}>History</a>
         <a class="nav-link" href="#/about" ${page === "about" ? 'aria-current="page"' : ""}>About</a>
-        ${isAuthenticated() ? '<button class="nav-link nav-button" id="logout-button" type="button">Sign out</button>' : ""}
       </nav>
     </header>
     <main class="main-content" id="main-content">${content}</main>
@@ -91,8 +76,7 @@ function render() {
     page = "upload";
   }
   let content = "";
-  if (page === "login") content = loginPage();
-  else if (page === "upload") content = uploadPage();
+  if (page === "upload") content = uploadPage();
   else if (page === "analysing") content = analysisPage();
   else if (page === "result") content = resultPage();
   else if (page === "history") content = historyPage();
@@ -101,49 +85,6 @@ function render() {
   else content = `<section class="card empty-state"><h2>We couldn't find that page.</h2><a class="button button-primary" href="#/upload">Go to upload</a></section>`;
   app.innerHTML = layout(content, page);
   bindPageEvents(page);
-}
-
-function loginPage() {
-  const firebaseEnabled = isFirebaseConfigured();
-  const isSignup = firebaseEnabled && state.authMode === "signup";
-  const user = getCurrentUser();
-  if (user && isAuthenticated()) {
-    location.hash = "#/upload";
-  }
-  return `<section class="login-grid">
-    <div class="login-intro">
-      <p class="eyebrow">CXR8 &nbsp; / &nbsp; Sign in</p>
-      <h1>A calm place for a careful second look.</h1>
-      <p>${firebaseEnabled
-        ? "Sign in with your clinician account to access the chest X-ray screening workspace."
-        : "Sign in to explore the clinician-support experience. Add your Firebase config in config.js to switch to live Firebase Authentication."}</p>
-    </div>
-    <section class="card login-card" aria-labelledby="login-title">
-      <p class="eyebrow">${firebaseEnabled ? "Clinician access" : "Local demo access"}</p>
-      <h2 id="login-title">${isSignup ? "Create your account." : "Welcome back."}</h2>
-      ${firebaseEnabled ? `
-        <div class="segmented auth-mode-tabs" role="tablist" aria-label="Authentication mode">
-          <button class="segment" type="button" role="tab" aria-selected="${!isSignup}" data-auth-mode="signin">Sign in</button>
-          <button class="segment" type="button" role="tab" aria-selected="${isSignup}" data-auth-mode="signup">Create account</button>
-        </div>` : ""}
-      <form id="login-form" novalidate>
-        <label class="login-field" for="login-email">
-          <span>Email</span>
-          <input id="login-email" name="email" type="email" autocomplete="email" placeholder="you@hospital.org" required>
-        </label>
-        <label class="login-field" for="login-password">
-          <span>Password</span>
-          <input id="login-password" name="password" type="password" autocomplete="${isSignup ? "new-password" : "current-password"}" placeholder="${isSignup ? "At least 6 characters" : "Enter your password"}" required>
-        </label>
-        <p class="login-error" id="login-error" role="alert"></p>
-        <button class="button button-primary login-button" id="login-submit" type="submit">${isSignup ? "Create account" : "Sign in"} <span aria-hidden="true">→</span></button>
-        ${firebaseEnabled && !isSignup ? '<button class="button button-quiet auth-reset-btn" id="reset-password-btn" type="button">Forgot password?</button>' : ""}
-      </form>
-      <p class="small-note">${icons.lock} &nbsp; ${firebaseEnabled
-        ? "Protected by Firebase Authentication."
-        : "Local demo gate active. Set window.CXR8_FIREBASE_CONFIG in config.js for Firebase Auth."}</p>
-    </section>
-  </section>`;
 }
 
 function uploadPage() {
@@ -177,7 +118,7 @@ function uploadPage() {
     <aside class="card privacy-card" aria-labelledby="privacy-title">
       <p class="eyebrow">A note on privacy</p>
       <h2 id="privacy-title">Your image stays yours.</h2>
-      <p>Images go to the configured analysis service for prediction. CXR8 does not save them in browser history; the service must be configured for temporary processing only.</p>
+      <p>Images are sent to the local analysis service and removed after prediction. CXR8 does not save images in browser history.</p>
       <div class="privacy-options">
         <label class="switch-row">
           <input id="save-history-switch" type="checkbox" ${state.saveToHistory ? "checked" : ""}>
@@ -820,8 +761,6 @@ function designSystemPage() {
 }
 
 function bindPageEvents(page) {
-  document.querySelector("#logout-button")?.addEventListener("click", logout);
-  if (page === "login") bindLoginEvents();
   if (page === "upload") bindUploadEvents();
   if (page === "analysing") document.querySelector("#cancel-analysis")?.addEventListener("click", cancelAnalysis);
   if (page === "result") bindResultEvents();
@@ -829,60 +768,6 @@ function bindPageEvents(page) {
   if (page === "design-system") {
     document.querySelectorAll(".toast-demo .icon-button").forEach((button) => button.addEventListener("click", () => button.closest(".toast")?.remove()));
   }
-}
-
-function bindLoginEvents() {
-  const form = document.querySelector("#login-form");
-  const error = document.querySelector("#login-error");
-  const submitBtn = document.querySelector("#login-submit");
-
-  document.querySelectorAll("[data-auth-mode]").forEach((button) => {
-    button.addEventListener("click", () => {
-      state.authMode = button.dataset.authMode;
-      render();
-    });
-  });
-
-  document.querySelector("#reset-password-btn")?.addEventListener("click", async () => {
-    const email = document.querySelector("#login-email").value.trim();
-    error.textContent = "";
-    try {
-      await resetPassword(email);
-      showToast("Reset email sent.", `Check ${email} for a password reset link.`);
-    } catch (err) {
-      error.textContent = err.message;
-    }
-  });
-
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    error.textContent = "";
-    const email = document.querySelector("#login-email").value.trim();
-    const password = document.querySelector("#login-password").value;
-    submitBtn.disabled = true;
-    try {
-      if (isFirebaseConfigured() && state.authMode === "signup") {
-        await signUp(email, password);
-        showToast("Account created.", "Welcome to CXR8.");
-      } else {
-        await signIn(email, password);
-        showToast("Welcome.", isFirebaseConfigured() ? "Signed in with Firebase." : "The demo workspace is ready.");
-      }
-      location.hash = "#/upload";
-      render();
-    } catch (err) {
-      error.textContent = err.message;
-      document.querySelector("#login-password").focus();
-    } finally {
-      if (document.contains(submitBtn)) submitBtn.disabled = false;
-    }
-  });
-}
-
-async function logout() {
-  await signOutUser();
-  location.hash = "#/login";
-  render();
 }
 
 function bindUploadEvents() {
@@ -1220,11 +1105,4 @@ function formatBytes(bytes) {
 document.addEventListener("paste", handlePaste);
 window.addEventListener("hashchange", render);
 
-initAuth(() => {
-  if (!state.authReady) {
-    state.authReady = true;
-    render();
-    return;
-  }
-  render();
-});
+render();
